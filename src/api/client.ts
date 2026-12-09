@@ -1,4 +1,4 @@
-import { Account, AdminUser, AuditEntry, BookingReport, CalendarResp, CalendarStatus, Call, Company, Contact, IrregularShift, Me, Message, PhoneSyncStatus, Shortcut, Thread } from '../types';
+import { Account, AdminUser, LiveCall, SearchAll, SearchFilter, AuditEntry, BookingReport, CalendarResp, CalendarStatus, Call, Company, Contact, IrregularShift, Me, Message, PhoneSyncStatus, Shortcut, Thread } from '../types';
 
 // REST client goi backend ZaloFake. Tao voi baseUrl + token.
 export class ApiClient {
@@ -133,6 +133,20 @@ export class ApiClient {
   }
   undoMessage(accountId: string, payload: { msgId: string; threadId: string; threadType: string }) {
     return this.req<{ ok: boolean }>(`/accounts/${accountId}/undo`, { method: 'POST', body: JSON.stringify(payload) });
+  }
+  // Tim kieu Zalo (khong dau): lien he + nhom + tin nhan gom theo hoi thoai
+  searchAll(accountId: string, q: string, opts: { filter?: SearchFilter; offset?: number; limit?: number } = {}) {
+    const p = new URLSearchParams({ q });
+    if (opts.filter) p.set('filter', opts.filter);
+    if (opts.offset) p.set('offset', String(opts.offset));
+    if (opts.limit) p.set('limit', String(opts.limit));
+    return this.req<SearchAll>(`/accounts/${accountId}/search/all?${p.toString()}`);
+  }
+  searchThread(accountId: string, threadId: string, q: string, opts: { filter?: SearchFilter; offset?: number } = {}) {
+    const p = new URLSearchParams({ q, threadId });
+    if (opts.filter) p.set('filter', opts.filter);
+    if (opts.offset) p.set('offset', String(opts.offset));
+    return this.req<{ total: number; messages: Message[] }>(`/accounts/${accountId}/search?${p.toString()}`);
   }
   searchMessages(accountId: string, q: string, threadId?: string) {
     const p = new URLSearchParams({ q });
@@ -270,6 +284,26 @@ export class ApiClient {
   }
   cancelIrregular(id: string) {
     return this.req<{ ok: boolean }>(`/irregular/${id}`, { method: 'DELETE' });
+  }
+
+  // --- goi thoai / video (WebRTC qua backend) ---
+  callIce() {
+    return this.req<{ iceServers: any[] }>('/calls/ice').then((r) => r.iceServers);
+  }
+  startCall(accountId: string, body: { threadId: string; peerName?: string | null; video: boolean; offer: string }) {
+    return this.req<{ call: LiveCall; answer: string }>(`/accounts/${accountId}/calls/start`, { method: 'POST', body: JSON.stringify(body) });
+  }
+  answerCall(accountId: string, callId: string, body: { offer: string; video: boolean }) {
+    return this.req<{ call: LiveCall; answer: string }>(`/accounts/${accountId}/calls/${callId}/answer`, { method: 'POST', body: JSON.stringify(body) });
+  }
+  rejectCall(accountId: string, callId: string) {
+    return this.req<{ ok: boolean }>(`/accounts/${accountId}/calls/${callId}/reject`, { method: 'POST' });
+  }
+  hangupCall(accountId: string, callId: string) {
+    return this.req<{ ok: boolean }>(`/accounts/${accountId}/calls/${callId}/hangup`, { method: 'POST' });
+  }
+  callMedia(accountId: string, callId: string, body: { mic?: boolean; camera?: boolean }) {
+    return this.req<{ call: LiveCall }>(`/accounts/${accountId}/calls/${callId}/media`, { method: 'POST', body: JSON.stringify(body) });
   }
 
   // --- phim tat gui nhanh ---

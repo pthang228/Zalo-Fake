@@ -1,0 +1,88 @@
+name: CI/CD
+
+# CI: moi lan push / mo Pull Request -> kiem tra kieu TypeScript + thu dong goi (web) de bat loi som.
+# CD: push len master (va CI dat) -> build APK Android + IPA iPhone song song -> tao GitHub Release "build-N"
+#     kem 2 file cai dat. Sua tai lieu (.md) thi khong build.
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Build va tao Release (khong chi kiem tra)'
+        type: boolean
+        default: true
+
+# Push moi len cung nhanh -> huy lan chay cu dang do (tiet kiem phut build)
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Kiem tra code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Cai dependencies
+        run: npm install --no-audit --no-fund
+      - name: Kiem tra kieu (tsc)
+        run: npx tsc --noEmit -p .
+      - name: Thu dong goi JS (web) - bat loi import / cu phap
+        run: npx expo export --platform web --output-dir dist-web
+      - name: Kiem tra cau hinh app.json
+        run: npx expo config --type public > /dev/null
+
+  android:
+    name: Build APK
+    needs: check
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.release)
+    uses: ./.github/workflows/build-android.yml
+    secrets: inherit
+
+  ios:
+    name: Build IPA
+    needs: check
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.release)
+    uses: ./.github/workflows/build-ios.yml
+
+  release:
+    name: Tao Release
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Tao GitHub Release kem APK + IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh dist
+          TAG="build-${{ github.run_number }}"
+          MSG=$(git log -1 --pretty=%B | head -n 20)
+          {
+            echo "Ban build tu dong tu commit ${GITHUB_SHA::7}."
+            echo
+            echo "- **Android**: tai file .apk, mo de cai (lan dau cho phep 'cai tu nguon khong ro')."
+            echo "- **iPhone**: tai file .ipa, cai bang Sideloadly (xem HUONG-DAN-SIDELOADLY.md)."
+            echo
+            echo "Thay doi:"
+            echo
+            echo "$MSG"
+          } > notes.md
+          gh release create "$TAG" dist/* --title "Build ${{ github.run_number }}" --notes-file notes.md --target "$GITHUB_SHA"

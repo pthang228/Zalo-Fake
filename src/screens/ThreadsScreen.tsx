@@ -5,10 +5,11 @@ import { useApp } from '../state/AppContext';
 import { ThreadItem } from '../components/ThreadItem';
 import { ZaloHeader } from '../components/ZaloHeader';
 import { colors } from '../theme';
+import { EmptyState } from '../components/EmptyState';
 import { Thread } from '../types';
 
 export function ThreadsScreen({ navigation }: any) {
-  const { api, activeAccount, subscribe, isMuted } = useApp();
+  const { api, activeAccount, subscribe, isMuted, isAdmin } = useApp();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [cloud, setCloud] = useState<Thread | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -65,19 +66,17 @@ export function ThreadsScreen({ navigation }: any) {
   return (
     <View style={styles.container}>
       <ZaloHeader
-        search={query}
-        onSearchChange={setQuery}
+        onSearchPress={() => navigation.navigate('Search')}
         actions={[
           { icon: 'checkmark-done-outline', onPress: onReadAll },
-          { icon: 'add', onPress: () => navigation.navigate('AddAccount') },
+          // Chi admin dang nhap Zalo; nhan vien chi dung Zalo admin da giao
+          ...(isAdmin ? [{ icon: 'add' as const, onPress: () => navigation.navigate('AddAccount') }] : []),
         ]}
       />
 
       {!activeAccount ? (
-        <View style={styles.center}>
-          <Text style={styles.emptyTitle}>Chưa đăng nhập tài khoản Zalo</Text>
-          <Text style={styles.emptySub}>Vào tab "Cá nhân" để thêm tài khoản.</Text>
-        </View>
+        <EmptyState icon="chatbubbles-outline" title={isAdmin ? 'Chưa đăng nhập tài khoản Zalo' : 'Chưa được giao Zalo nào'}
+          sub={isAdmin ? 'Vào tab "Cá nhân" để thêm tài khoản.' : 'Nhờ admin giao Zalo cho bạn trong Quản lý → Nhân viên.'} />
       ) : (
         <FlatList
           data={filtered}
@@ -94,10 +93,8 @@ export function ThreadsScreen({ navigation }: any) {
           ItemSeparatorComponent={() => <View style={styles.sep} />}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={styles.emptyTitle}>{query ? 'Không tìm thấy' : 'Chưa có hội thoại'}</Text>
-              <Text style={styles.emptySub}>{query ? 'Thử từ khóa khác' : 'Kéo xuống để đồng bộ, hoặc chờ tin nhắn mới.'}</Text>
-            </View>
+            <EmptyState icon={query ? 'search-outline' : 'chatbubble-ellipses-outline'} title={query ? 'Không tìm thấy' : 'Chưa có hội thoại'}
+              sub={query ? 'Thử từ khóa khác' : 'Kéo xuống để đồng bộ, hoặc chờ tin nhắn mới.'} />
           }
           contentContainerStyle={filtered.length === 0 && styles.grow}
         />

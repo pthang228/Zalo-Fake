@@ -1,0 +1,90 @@
+name: Build Android APK
+
+# Chay tay tu tab Actions, hoac duoc pipeline.yml goi sau khi CI dat (push len master).
+# Ky bang khoa CO DINH (4 secret ANDROID_*) -> cai de cap nhat duoc tren may nhan vien.
+# Chua co secret -> van build ban THU ky bang khoa tam (ten file co "khoa-tam", KHONG cap nhat de len ban that).
+on:
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cai dependencies
+        run: |
+          rm -f package-lock.json
+          npm install
+
+      # versionCode = so phut ke tu 2025 -> luon tang, du build tu workflow nao (Android khong cho cai ban versionCode thap hon)
+      - name: Dat so phien ban (versionCode tang theo moi lan build)
+        run: |
+          node -e "const fs=require('fs');const j=JSON.parse(fs.readFileSync('app.json','utf8'));j.expo.android.versionCode=Math.floor(Date.now()/60000)-29000000;j.expo.version='1.0.'+process.env.GITHUB_RUN_NUMBER;fs.writeFileSync('app.json',JSON.stringify(j,null,2));console.log('versionCode',j.expo.android.versionCode)"
+
+      - name: Expo prebuild (tao thu muc android)
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Chuan bi khoa ky
+        id: sign
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "store=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "alias=${KEY_ALIAS:-zalofake}" >> "$GITHUB_OUTPUT"
+            echo "kind=release" >> "$GITHUB_OUTPUT"
+            echo "::add-mask::$KS_PASS"
+            { echo "storepass=$KS_PASS"; echo "keypass=${KEY_PASS:-$KS_PASS}"; } >> "$RUNNER_TEMP/sign.env"
+            echo "Ky bang khoa co dinh"
+          else
+            PW=tam-$(date +%s)
+            keytool -genkeypair -keystore "$RUNNER_TEMP/tam.keystore" -alias tam -keyalg RSA -keysize 2048 -validity 365 \
+              -storepass "$PW" -keypass "$PW" -dname "CN=ZaloFake tam" >/dev/null
+            echo "store=$RUNNER_TEMP/tam.keystore" >> "$GITHUB_OUTPUT"
+            echo "alias=tam" >> "$GITHUB_OUTPUT"
+            echo "kind=khoa-tam" >> "$GITHUB_OUTPUT"
+            { echo "storepass=$PW"; echo "keypass=$PW"; } >> "$RUNNER_TEMP/sign.env"
+            echo "::warning::Chua co secret ANDROID_KEYSTORE_*: ban nay ky bang khoa TAM, chi de thu."
+          fi
+
+      - name: Build APK (release, da ky)
+        run: |
+          set -a; . "$RUNNER_TEMP/sign.env"; set +a
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+            -Pandroid.injected.signing.store.file="${{ steps.sign.outputs.store }}" \
+            -Pandroid.injected.signing.store.password="$storepass" \
+            -Pandroid.injected.signing.key.alias="${{ steps.sign.outputs.alias }}" \
+            -Pandroid.injected.signing.key.password="$keypass"
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          mkdir -p ../dist
+          cp "$APK" "../dist/ZaloFake-${{ github.run_number }}-${{ steps.sign.outputs.kind }}.apk"
+          ls -lh ../dist
+
+      - name: Upload file .apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZaloFake-apk
+          path: dist/*.apk
+          if-no-files-found: error

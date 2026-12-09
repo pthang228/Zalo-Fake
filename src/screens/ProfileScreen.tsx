@@ -24,9 +24,9 @@ function syncStepText(s: PhoneSyncStatus): string {
   }
 }
 
-function Row({ icon, color, label, value, onPress }: { icon: any; color?: string; label: string; value?: string; onPress?: () => void }) {
+function Row({ icon, color, label, value, onPress, last }: { icon: any; color?: string; label: string; value?: string; onPress?: () => void; last?: boolean }) {
   return (
-    <TouchableOpacity style={styles.row} onPress={onPress} disabled={!onPress}>
+    <TouchableOpacity style={[styles.row, last && { borderBottomWidth: 0 }]} onPress={onPress} disabled={!onPress}>
       <Ionicons name={icon} size={22} color={color || colors.primary} style={styles.rowIcon} />
       <Text style={styles.rowLabel}>{label}</Text>
       {value ? <Text style={styles.rowValue}>{value}</Text> : null}
@@ -116,11 +116,11 @@ export function ProfileScreen({ navigation }: any) {
   // Mo tab khi dang co lan dong bo chay nen -> tiep tuc theo doi
   useEffect(() => {
     setPhoneSync(null);
-    if (!api || !activeAccount) return;
+    if (!api || !activeAccount || !isAdmin) return;
     api.phoneSyncStatus(activeAccount.id)
       .then((s) => { if (mounted.current && syncRunning(s)) { setPhoneSync(s); watchSync(activeAccount.id); } })
       .catch(() => {});
-  }, [api, activeAccount?.id, watchSync]);
+  }, [api, activeAccount?.id, watchSync, isAdmin]);
 
   const onPhoneSync = useCallback(() => {
     if (!api || !activeAccount) return;
@@ -159,101 +159,106 @@ export function ProfileScreen({ navigation }: any) {
     ]);
   };
 
+  const roleLabel = me ? ROLE[me.role] : '';
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 40 }}>
-      {/* The tai khoan dang chon */}
-      <View style={styles.profileCard}>
-        <Avatar uri={activeAccount?.avatar} name={activeAccount?.display_name || 'Z'} size={64} />
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
+      {/* Nguoi dang dung app */}
+      <View style={[styles.hero, { paddingTop: insets.top + 18 }]}>
+        <Avatar uri={null} name={me?.display_name || 'Z'} size={64} />
         <View style={styles.profileInfo}>
-          <Text style={styles.profileName}>{activeAccount?.display_name || 'Chưa đăng nhập'}</Text>
-          <Text style={styles.profileSub}>{activeAccount?.phone || (activeAccount ? 'Tài khoản Zalo' : 'Thêm tài khoản để bắt đầu')}</Text>
+          <Text style={styles.heroName} numberOfLines={1}>{me?.display_name || 'ZaloFake'}</Text>
+          <Text style={styles.heroSub} numberOfLines={1}>{[roleLabel, me?.company?.name].filter(Boolean).join(' · ')}</Text>
         </View>
-        <View style={[styles.wsDot, { backgroundColor: wsConnected ? colors.online : colors.danger }]} />
+        <View style={styles.connPill}>
+          <View style={[styles.wsDot, { backgroundColor: wsConnected ? colors.online : colors.danger }]} />
+          <Text style={styles.connText}>{wsConnected ? 'Trực tuyến' : 'Mất kết nối'}</Text>
+        </View>
       </View>
 
-      {/* Nguoi dang dung app */}
-      {me ? (
-        <>
-          <Text style={styles.groupTitle}>Tài khoản của bạn</Text>
-          <View style={styles.group}>
-            <Row icon="person-circle-outline" label={me.display_name} value={`${ROLE[me.role]}${me.company ? ` · ${me.company.name}` : ''}`} />
-            {isAdmin ? <Row icon="shield-checkmark-outline" label="Quản lý nhân viên, Zalo & lịch" onPress={() => navigation.navigate('Admin')} /> : null}
-            {me.role !== 'owner' || me.id !== 'system' ? <Row icon="key-outline" label="Đổi mật khẩu" onPress={onChangePassword} /> : null}
-            <Row icon="log-out-outline" color={colors.danger} label="Đăng xuất" onPress={onLogout} />
-          </View>
-        </>
-      ) : null}
-
-      {/* Danh sach tai khoan (da tai khoan) */}
-      <Text style={styles.groupTitle}>Tài khoản Zalo ({accounts.length})</Text>
+      {/* Zalo dang dung */}
+      <Text style={styles.groupTitle}>{isAdmin ? `Zalo của công ty (${accounts.length})` : `Zalo được giao (${accounts.length})`}</Text>
       <View style={styles.group}>
-        {accounts.map((acc) => (
-          <TouchableOpacity key={acc.id} style={styles.accRow} onPress={() => acc.online ? setActiveAccount(acc.id) : onReconnect(acc)} onLongPress={() => onRemove(acc)}>
-            <Avatar uri={acc.avatar} name={acc.display_name || acc.id} size={40} online={acc.online} showPresence />
+        {accounts.map((acc, i) => (
+          <TouchableOpacity key={acc.id} style={[styles.accRow, i > 0 && styles.sepTop]} onPress={() => acc.online ? setActiveAccount(acc.id) : onReconnect(acc)} onLongPress={() => onRemove(acc)}>
+            <Avatar uri={acc.avatar} name={acc.display_name || acc.id} size={42} online={acc.online} showPresence />
             <View style={{ flex: 1 }}>
-              <Text style={styles.accName}>{acc.display_name || acc.id}</Text>
-              <Text style={styles.accStatus}>{acc.online ? 'Đang hoạt động' : acc.status === 'error' ? 'Lỗi — chạm để đăng nhập lại' : 'Ngoại tuyến — chạm để đăng nhập'}</Text>
+              <Text style={styles.accName} numberOfLines={1}>{acc.display_name || acc.id}</Text>
+              <Text style={[styles.accStatus, !acc.online && { color: acc.status === 'error' ? colors.danger : colors.textMuted }]} numberOfLines={1}>
+                {acc.online ? (acc.can_send === false ? 'Đang hoạt động · chỉ xem' : 'Đang hoạt động') : acc.status === 'error' ? 'Hết phiên đăng nhập' : 'Ngoại tuyến'}
+                {!acc.online && !isAdmin ? ' · báo admin' : ''}
+              </Text>
             </View>
-            {reconnecting === acc.id ? (
-              <ActivityIndicator color={colors.primary} />
-            ) : acc.online ? (
-              acc.id === activeAccountId ? <Ionicons name="checkmark-circle" size={22} color={colors.primary} /> : <View style={{ width: 22 }} />
-            ) : (
-              <TouchableOpacity style={styles.loginBtn} onPress={() => onReconnect(acc)}>
-                <Text style={styles.loginBtnText}>Đăng nhập</Text>
-              </TouchableOpacity>
-            )}
+            {reconnecting === acc.id ? <ActivityIndicator color={colors.primary} />
+              : acc.online ? (acc.id === activeAccountId ? <Ionicons name="checkmark-circle" size={22} color={colors.primary} /> : null)
+              : isAdmin ? <TouchableOpacity style={styles.loginBtn} onPress={() => onReconnect(acc)}><Text style={styles.loginBtnText}>Đăng nhập</Text></TouchableOpacity> : null}
           </TouchableOpacity>
         ))}
+        {!accounts.length ? <Text style={styles.empty}>{isAdmin ? 'Chưa có Zalo nào.' : 'Chưa được giao Zalo nào. Nhờ admin giao cho bạn.'}</Text> : null}
         {isAdmin ? (
-          <TouchableOpacity style={styles.accRow} onPress={() => navigation.navigate('AddAccount')}>
+          <TouchableOpacity style={[styles.accRow, styles.sepTop]} onPress={() => navigation.navigate('AddAccount')}>
             <View style={styles.addIcon}><Ionicons name="add" size={24} color={colors.primary} /></View>
             <Text style={[styles.accName, { color: colors.primary }]}>Thêm tài khoản Zalo</Text>
           </TouchableOpacity>
         ) : null}
       </View>
 
-      {/* Cai dat (chi admin: dong bo / keo lich su / dong bo dien thoai) */}
-      {isAdmin ? (<>
-      <Text style={styles.groupTitle}>Dữ liệu</Text>
-      <View style={styles.group}>
-        <Row icon="sync-outline" label={busy ? 'Đang đồng bộ...' : 'Đồng bộ danh bạ + tin nhắn'} onPress={busy ? undefined : onSync} />
-        <Row icon="cloud-download-outline" label="Kéo thêm lịch sử gần đây" onPress={busy ? undefined : onSync} />
-        <Row
-          icon="phone-portrait-outline"
-          label={syncRunning(phoneSync) ? 'Đang đồng bộ từ điện thoại...' : 'Đồng bộ từ điện thoại'}
-          onPress={activeAccount?.online ? onPhoneSync : undefined}
-          value={activeAccount && !activeAccount.online ? 'Cần đăng nhập' : undefined}
-        />
-        {syncRunning(phoneSync) ? (
-          <View style={styles.syncBox}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={styles.syncText}>{syncStepText(phoneSync!)}</Text>
+      {isAdmin ? (
+        <>
+          <Text style={styles.groupTitle}>Quản lý</Text>
+          <View style={styles.group}>
+            <Row icon="people-outline" label="Nhân viên, Zalo & lịch, nhật ký" onPress={() => navigation.navigate('Admin')} />
+            <Row icon="flash-outline" label="Phím tắt gửi nhanh" onPress={() => navigation.navigate('Shortcuts')} last />
           </View>
-        ) : null}
-      </View>
-      </>) : null}
 
-      <Text style={styles.groupTitle}>Hệ thống</Text>
+          <Text style={styles.groupTitle}>Dữ liệu</Text>
+          <View style={styles.group}>
+            <Row icon="sync-outline" label={busy ? 'Đang đồng bộ...' : 'Đồng bộ danh bạ + tin gần đây'} onPress={busy ? undefined : onSync} />
+            <Row icon="phone-portrait-outline" label={syncRunning(phoneSync) ? 'Đang đồng bộ từ điện thoại...' : 'Đồng bộ từ điện thoại'}
+              onPress={activeAccount?.online ? onPhoneSync : undefined} value={activeAccount && !activeAccount.online ? 'Cần đăng nhập' : undefined} last />
+            {syncRunning(phoneSync) ? (
+              <View style={styles.syncBox}>
+                <ActivityIndicator color={colors.primary} />
+                <Text style={styles.syncText}>{syncStepText(phoneSync!)}</Text>
+              </View>
+            ) : null}
+          </View>
+        </>
+      ) : null}
+
+      <Text style={styles.groupTitle}>Tài khoản & hệ thống</Text>
       <View style={styles.group}>
-        <Row icon="server-outline" label="Đổi máy chủ / tài khoản" value={wsConnected ? 'Đã kết nối' : 'Mất kết nối'} onPress={() => navigation.navigate('Setup')} />
+        {me && me.id !== 'system' ? <Row icon="key-outline" label="Đổi mật khẩu" onPress={onChangePassword} /> : null}
+        <Row icon="server-outline" label="Máy chủ / đăng nhập" value={wsConnected ? 'Đã kết nối' : 'Mất kết nối'} onPress={() => navigation.navigate('Setup')} last />
       </View>
 
-      <Text style={styles.note}>⚠️ Cuộc gọi audio/video thật không khả dụng (giới hạn Zalo). Muốn lấy tin cũ trước khi chạy app, dùng "Đồng bộ từ điện thoại".</Text>
+      <TouchableOpacity style={styles.logout} onPress={onLogout}>
+        <Ionicons name="log-out-outline" size={20} color={colors.danger} />
+        <Text style={styles.logoutText}>Đăng xuất</Text>
+      </TouchableOpacity>
+      <Text style={styles.note}>ZaloFake · gọi thoại / video chạy qua máy chủ của công ty.</Text>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgMuted },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.bg, paddingHorizontal: 16, paddingBottom: 18, borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
+  heroName: { fontSize: 20, fontWeight: '700', color: colors.text },
+  heroSub: { fontSize: 14, color: colors.textMuted, marginTop: 3 },
+  connPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.bgMuted, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },
+  connText: { fontSize: 12, color: colors.textMuted, fontWeight: '600' },
+  sepTop: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
+  empty: { padding: 16, color: colors.textMuted, fontSize: 14 },
+  logout: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.bg, marginHorizontal: 12, marginTop: 20, borderRadius: 14, paddingVertical: 14 },
+  logoutText: { color: colors.danger, fontSize: 16, fontWeight: '600' },
   profileCard: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.bg, padding: 16, marginBottom: 8 },
   profileInfo: { flex: 1 },
   profileName: { fontSize: 19, fontWeight: '700', color: colors.text },
   profileSub: { fontSize: 14, color: colors.textMuted, marginTop: 3 },
   wsDot: { width: 10, height: 10, borderRadius: 5 },
-  groupTitle: { fontSize: 13, color: colors.textMuted, fontWeight: '600', marginHorizontal: 16, marginTop: 16, marginBottom: 6 },
-  group: { backgroundColor: colors.bg },
-  accRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator },
+  groupTitle: { fontSize: 13, color: colors.textMuted, fontWeight: '600', marginHorizontal: 20, marginTop: 20, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.3 },
+  group: { backgroundColor: colors.bg, marginHorizontal: 12, borderRadius: 14, overflow: 'hidden' },
+  accRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
   accName: { fontSize: 16, color: colors.text },
   accStatus: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
   addIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.bgMuted, alignItems: 'center', justifyContent: 'center' },
@@ -263,7 +268,7 @@ const styles = StyleSheet.create({
   rowIcon: { marginRight: 14, width: 24 },
   rowLabel: { flex: 1, fontSize: 16, color: colors.text },
   rowValue: { fontSize: 14, color: colors.textMuted, marginRight: 6 },
-  note: { fontSize: 12, color: colors.textLight, margin: 16, lineHeight: 18 },
+  note: { fontSize: 12, color: colors.textLight, margin: 16, lineHeight: 18, textAlign: 'center' },
   syncBox: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colors.bgMuted },
   syncText: { flex: 1, fontSize: 13, color: colors.primary, lineHeight: 18 },
 });

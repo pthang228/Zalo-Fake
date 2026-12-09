@@ -5,9 +5,11 @@ import { colors, avatarPalette } from '../theme';
 
 function initials(name?: string | null) {
   if (!name) return '?';
-  const parts = name.trim().split(/\s+/);
+  // Bo phan trong ngoac / ky tu dac biet: "Haru Staycation (demo)" -> "S", "Lan (gửi được Haru)" -> "L"
+  const clean = name.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+  const parts = (clean || name.trim()).split(/\s+/);
   const last = parts[parts.length - 1] || '';
-  return last.charAt(0).toUpperCase();
+  return last.charAt(0).toUpperCase() || '?';
 }
 
 function hashColor(seed: string) {

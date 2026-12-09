@@ -39,3 +39,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Khoa ky Android (khong bao gio dua len git)
+*.keystore
+android-signing/
+dist-web/

@@ -6,7 +6,7 @@ import { colors } from '../theme';
 type Method = 'cookie' | 'qr';
 
 export function AddAccountScreen({ navigation }: any) {
-  const { api, refreshAccounts, subscribe } = useApp();
+  const { api, refreshAccounts, subscribe, isAdmin, me } = useApp();
   const [method, setMethod] = useState<Method>('cookie');
   const [json, setJson] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,6 +79,16 @@ export function AddAccountScreen({ navigation }: any) {
   const qrUri = typeof qrImage === 'string' && qrImage.length > 0
     ? (qrImage.startsWith('data:') ? qrImage : `data:image/png;base64,${qrImage}`)
     : null;
+
+  // Chi admin duoc dang nhap Zalo cho cong ty; nhan vien dung Zalo admin da giao
+  if (me && !isAdmin) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+        <Text style={{ fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Chỉ admin được đăng nhập Zalo</Text>
+        <Text style={{ fontSize: 14, color: '#7D8389', textAlign: 'center', marginTop: 8 }}>Bạn dùng các Zalo admin đã giao. Cần thêm Zalo thì báo admin.</Text>
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>

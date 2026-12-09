@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
-import { colors } from '../theme';
+import { cardShadow, colors } from '../theme';
 import { CalendarResp, IrregularShift, PayStatus } from '../types';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -76,6 +76,11 @@ export function CalendarScreen() {
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load()} />}>
+        <View style={styles.legend}>
+          <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#22C55E' }]} /><Text style={styles.legendText}>Trống</Text></View>
+          <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} /><Text style={styles.legendText}>Đã đặt</Text></View>
+          <Text style={[styles.legendText, { flex: 1, textAlign: 'right' }]}>Chạm ô để đổi</Text>
+        </View>
         {/* ---- Ca co dinh theo tung co so ---- */}
         {(data?.accounts || []).map((acc) => (
           <View key={acc.id} style={styles.card}>
@@ -102,10 +107,10 @@ export function CalendarScreen() {
                     return (
                       <TouchableOpacity key={s.slot} style={[styles.slot, booked ? styles.slotBooked : styles.slotFree]} disabled={!acc.can_edit || busyCell === key}
                         onPress={() => toggleCell(acc.id, r.room, s.slot, s.label, st)}>
-                        {busyCell === key ? <ActivityIndicator size="small" color={booked ? '#fff' : colors.primary} /> : (
+                        {busyCell === key ? <ActivityIndicator size="small" color={booked ? '#DC2626' : '#16A34A'} /> : (
                           <>
-                            <Text style={[styles.slotLabel, booked && { color: '#fff' }]} numberOfLines={1}>{s.label}</Text>
-                            <Text style={[styles.slotStatus, booked && { color: '#fff' }]}>{st || '—'}</Text>
+                            <Text style={styles.slotLabel} numberOfLines={2}>{s.label}</Text>
+                            <Text style={[styles.slotStatus, booked && styles.slotStatusBooked, !st && { color: colors.textLight }]}>{st || '—'}</Text>
                           </>
                         )}
                       </TouchableOpacity>
@@ -127,7 +132,7 @@ export function CalendarScreen() {
             </TouchableOpacity>
           </View>
           {!shifts.length ? <Text style={styles.empty}>Chưa có ca bất quy tắc nào ngày này.</Text> : shifts.map((s) => (
-            <TouchableOpacity key={s.id} style={styles.shift} onPress={() => (canEditShift(s) ? setEditing(s) : Alert.alert('Chỉ xem', `Ca do ${s.created_by_name || 'người khác'} ghi. Chỉ người ghi hoặc admin được sửa.`))}>
+            <TouchableOpacity key={s.id} style={[styles.shift, { borderLeftColor: PAY_COLOR[s.pay_status] }]} onPress={() => (canEditShift(s) ? setEditing(s) : Alert.alert('Chỉ xem', `Ca do ${s.created_by_name || 'người khác'} ghi. Chỉ người ghi hoặc admin được sửa.`))}>
               <View style={styles.shiftTop}>
                 <Text style={styles.shiftTime}>{s.start}–{s.end}{s.overnight ? ' (+1)' : ''}</Text>
                 <Text style={styles.shiftPlace}>{placeName(s.account_id)} · P{s.room}</Text>
@@ -272,31 +277,36 @@ function ShiftForm({ value, places, payStatus, onClose, onSaved, onCancelled }: 
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bgMuted },
-  header: { backgroundColor: colors.headerBlue, paddingHorizontal: 12, paddingBottom: 10 },
-  hTitle: { color: '#fff', fontSize: 18, fontWeight: '700', marginBottom: 6 },
-  dateBar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  header: { backgroundColor: colors.headerBlue, paddingHorizontal: 14, paddingBottom: 14, borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
+  hTitle: { color: '#fff', fontSize: 20, fontWeight: '700', marginBottom: 10 },
+  dateBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 },
   dateText: { color: '#fff', fontSize: 16, fontWeight: '600', textAlign: 'center' },
   todayLink: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 1 },
-  card: { backgroundColor: colors.bg, marginHorizontal: 10, marginTop: 10, borderRadius: 12, padding: 12 },
+  card: { backgroundColor: colors.bg, marginHorizontal: 12, marginTop: 12, borderRadius: 16, padding: 14, ...cardShadow },
+  legend: { flexDirection: 'row', gap: 14, marginHorizontal: 16, marginTop: 12 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 3 },
+  legendText: { fontSize: 12.5, color: colors.textMuted },
   cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 },
   cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
   syncText: { fontSize: 12, color: colors.textMuted, flexShrink: 1 },
   empty: { fontSize: 13.5, color: colors.textMuted, paddingVertical: 6 },
   roomRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 8 },
-  roomName: { width: 44, fontSize: 15, fontWeight: '700', color: colors.text },
+  roomName: { width: 46, fontSize: 13, fontWeight: '700', color: colors.primary, backgroundColor: colors.primarySoft, borderRadius: 8, paddingVertical: 4, textAlign: 'center', overflow: 'hidden' },
   slots: { flex: 1, flexDirection: 'row', gap: 6 },
-  slot: { flex: 1, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 4, alignItems: 'center', borderWidth: 1, minHeight: 46, justifyContent: 'center' },
-  slotFree: { borderColor: '#BFDBFE', backgroundColor: '#F5F9FF' },
-  slotBooked: { borderColor: '#E4483B', backgroundColor: '#E4483B' },
-  slotLabel: { fontSize: 11, color: colors.textMuted },
-  slotStatus: { fontSize: 13, fontWeight: '600', color: colors.primary, marginTop: 1 },
-  addBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.primary, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  slot: { flex: 1, borderRadius: 10, paddingVertical: 7, paddingHorizontal: 4, alignItems: 'center', borderWidth: 1, minHeight: 50, justifyContent: 'center' },
+  slotFree: { borderColor: '#BBF7D0', backgroundColor: '#F0FDF4' },
+  slotBooked: { borderColor: '#FECACA', backgroundColor: '#FEF2F2' },
+  slotLabel: { fontSize: 10.5, color: colors.textMuted, textAlign: 'center' },
+  slotStatus: { fontSize: 13, fontWeight: '700', color: '#16A34A', marginTop: 2 },
+  slotStatusBooked: { color: '#DC2626' },
+  addBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.primary, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 7 },
   addText: { color: '#fff', fontWeight: '700', fontSize: 13 },
-  shift: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator, paddingVertical: 10 },
+  shift: { backgroundColor: colors.bgMuted, borderRadius: 12, padding: 12, marginTop: 8, borderLeftWidth: 4 },
   shiftTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   shiftTime: { fontSize: 16, fontWeight: '700', color: colors.text },
   shiftPlace: { flex: 1, fontSize: 13.5, color: colors.textMuted },
-  pill: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
+  pill: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 3 },
   pillText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   shiftLine: { fontSize: 14, color: colors.text, marginTop: 3 },
   shiftNote: { fontSize: 13.5, color: colors.textMuted, marginTop: 3, fontStyle: 'italic' },

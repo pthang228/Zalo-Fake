@@ -1,8 +1,8 @@
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { NavigationContainer } from '@react-navigation/native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,10 +22,13 @@ import { ReportScreen } from './src/screens/ReportScreen';
 import { CalendarScreen } from './src/screens/CalendarScreen';
 import { AdminScreen, UserEditScreen } from './src/screens/AdminScreen';
 import { IncomingCallModal } from './src/components/IncomingCallModal';
+import { PromptHost } from './src/promptHost';
+import { CallScreen } from './src/screens/CallScreen';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { colors } from './src/theme';
 
 const Stack = createNativeStackNavigator();
+export const navigationRef = createNavigationContainerRef<any>();
 const Tab = createBottomTabNavigator();
 
 const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap]> = {
@@ -38,14 +41,17 @@ const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionico
 
 function MainTabs() {
   const { unreadTotal, me } = useApp();
+  const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
-        tabBarStyle: { height: 58, paddingBottom: 6, paddingTop: 6 },
-        tabBarLabelStyle: { fontSize: 11 },
+        // Chieu cao tinh ca vung an toan (thanh home iPhone / thanh dieu huong Android) -> chu khong bi cat
+        tabBarStyle: { height: 56 + Math.max(insets.bottom, 8), paddingBottom: Math.max(insets.bottom, 8), paddingTop: 6, borderTopColor: colors.border, backgroundColor: colors.bg },
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600', lineHeight: 14, flexShrink: 0 },
+        tabBarItemStyle: { paddingVertical: 2 },
         tabBarIcon: ({ focused, color, size }) => {
           const [on, off] = ICONS[route.name] || ['ellipse', 'ellipse-outline'];
           return <Ionicons name={focused ? on : off} size={size} color={color} />;
@@ -66,14 +72,24 @@ function MainTabs() {
 }
 
 function RootNavigator() {
-  const { ready, incomingCall, dismissIncomingCall, needsLogin } = useApp();
+  const { ready, incomingCall, dismissIncomingCall, needsLogin, accounts, canSend, api } = useApp();
+  const callAccount = incomingCall ? accounts.find((a) => a.id === incomingCall.accountId) : null;
+  const answer = (video: boolean) => {
+    const c = incomingCall; dismissIncomingCall();
+    if (c && navigationRef.isReady()) navigationRef.navigate('Call', { accountId: c.accountId, direction: 'in', callId: c.id, threadId: c.peerId, name: c.peerName, video });
+  };
+  const reject = async () => {
+    const c = incomingCall;
+    if (c && api) { try { await api.rejectCall(c.accountId, c.id); } catch { /* */ } }
+    dismissIncomingCall();
+  };
 
   if (!ready) {
     return (
       <View style={styles.splash}>
         <Text style={styles.logo}>ZaloFake</Text>
         <ActivityIndicator color={colors.primary} style={{ marginTop: 16 }} />
-        <Text style={styles.build}>build 20 · quan ly cong ty, lich phong</Text>
+        <Text style={styles.build}>build 21 · goi dien, tim kiem, tra loi tin</Text>
       </View>
     );
   }
@@ -91,10 +107,11 @@ function RootNavigator() {
 
   return (
     <>
-      <NavigationContainer>
+      <NavigationContainer ref={navigationRef}>
         <Stack.Navigator>
           <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
           <Stack.Screen name="Chat" component={ChatScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="Call" component={CallScreen} options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: false }} />
           <Stack.Screen
             name="Forward"
             component={ForwardScreen}
@@ -118,7 +135,7 @@ function RootNavigator() {
           <Stack.Screen
             name="Search"
             component={SearchScreen}
-            options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+            options={{ headerShown: false, animation: 'fade' }}
           />
           <Stack.Screen
             name="AddAccount"
@@ -154,7 +171,8 @@ function RootNavigator() {
         </Stack.Navigator>
       </NavigationContainer>
 
-      <IncomingCallModal call={incomingCall} onDismiss={dismissIncomingCall} />
+      <IncomingCallModal call={incomingCall} accountName={callAccount?.display_name} canAnswer={canSend(incomingCall?.accountId)}
+        onAnswer={answer} onReject={reject} onDismiss={dismissIncomingCall} />
     </>
   );
 }
@@ -166,6 +184,7 @@ export default function App() {
       <ErrorBoundary>
         <AppProvider>
           <RootNavigator />
+          <PromptHost />
         </AppProvider>
       </ErrorBoundary>
     </SafeAreaProvider>

@@ -8,13 +8,14 @@ import { useAudioRecorder, AudioModule, RecordingPresets } from 'expo-audio';
 import { useApp } from '../state/AppContext';
 import { MessageBubble } from '../components/MessageBubble';
 import { AlbumBubble, imgOf } from '../components/AlbumBubble';
-import { MessageActionSheet } from '../components/MessageActionSheet';
+import { MessageActionSheet, SheetAction } from '../components/MessageActionSheet';
+import { copyMessages, detailText, hasRealText, loadHidden, loadPins, Pin, remindAt, saveHidden, savePins, speak, textOf, translate } from '../chat/messageTools';
 import { ShortcutPanel, ShortcutPicker } from '../components/Shortcuts';
 import { StickerPicker } from '../components/StickerPicker';
 import { VideoViewer } from '../components/VideoViewer';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
-import { Message, Shortcut, Thread } from '../types';
+import { Message, MessageQuote, Shortcut, Thread } from '../types';
 
 function dayKey(ts: number) { return new Date(ts).toDateString(); }
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -39,7 +40,7 @@ type RenderItem =
   | { type: 'album'; id: string; items: Message[]; is_self: boolean; sender_id: string | null; sender_name: string | null; ts: number };
 
 export function ChatScreen({ route, navigation }: any) {
-  const { threadId, threadType, name, avatar } = route.params;
+  const { threadId, threadType, name, avatar, focusMsgId, focusTs } = route.params;
   const { api, activeAccount, subscribe, canSend, isAdmin } = useApp();
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -60,6 +61,7 @@ export function ChatScreen({ route, navigation }: any) {
   const [recording, setRecording] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const listRef = useRef<FlatList>(null);
+  const jumping = useRef(!!focusMsgId); // dang xem tin cu (nhay toi tin ghim / cuon len) -> khong tu cuon xuong cuoi
   const typingTimer = useRef<any>(null);
   const lastTypingSent = useRef(0);
 
@@ -156,12 +158,13 @@ export function ChatScreen({ route, navigation }: any) {
     catch { Linking.openURL('https://zalo.me').catch(() => {}); }
   };
 
-  const onCall = (kind: 'audio' | 'video') =>
-    Alert.alert(
-      kind === 'video' ? 'Gọi video' : 'Gọi thoại',
-      'ZaloFake không thể thực hiện cuộc gọi — cuộc gọi Zalo dùng hệ thống riêng. Hãy dùng Zalo chính thức để gọi.',
-      [{ text: 'Đóng', style: 'cancel' }, { text: 'Mở Zalo', onPress: openZalo }]
-    );
+  // Goi thoai / video that qua backend (WebRTC <-> Zalo). Nhom: chua ho tro.
+  const onCall = (kind: 'audio' | 'video') => {
+    if (!activeAccount) return;
+    if (threadType === 'group') return Alert.alert('Gọi nhóm', 'Chưa hỗ trợ gọi nhóm trong ZaloFake.', [{ text: 'Đóng', style: 'cancel' }, { text: 'Mở Zalo', onPress: openZalo }]);
+    if (!canSend(activeAccount.id)) return Alert.alert('Không gọi được', 'Bạn chỉ được xem Zalo này.');
+    navigation.navigate('Call', { accountId: activeAccount.id, direction: 'out', threadId, name, avatar, video: kind === 'video' });
+  };
 
   const pickAndSend = async () => {
     if (!api || !activeAccount || uploading) return;
@@ -324,8 +327,142 @@ export function ChatScreen({ route, navigation }: any) {
     catch (e: any) { Alert.alert('Không thu hồi được', e.message); }
   };
 
+  // ---- Menu nhan giu: sao chep / ghim / nhac hen / chon nhieu / xoa o may nay ----
+  const accId = activeAccount?.id;
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string> | null>(null); // null = khong o che do chon nhieu
+  useEffect(() => {
+    if (!accId) return;
+    loadPins(accId, threadId).then(setPins);
+    loadHidden(accId).then(setHidden);
+  }, [accId, threadId]);
+  const closeSheet = () => { setActionTarget(null); setActionAlbum(null); };
+  const sheetItems = (): Message[] => (actionTarget ? (actionAlbum && actionAlbum.length > 1 ? actionAlbum : [actionTarget]) : []);
+  const doCopy = async (items: Message[]) => {
+    try { showToast((await copyMessages(items)) ? (items.length > 1 ? `Đã sao chép ${items.length} tin` : 'Đã sao chép') : 'Không có chữ để sao chép'); }
+    catch (e: any) { Alert.alert('Không sao chép được', e.message); }
+  };
+  const isPinned = (id: string) => pins.some((p) => p.id === id);
+  const togglePin = async (m: Message) => {
+    if (!accId) return;
+    const was = isPinned(m.id);
+    const next = was ? pins.filter((p) => p.id !== m.id)
+      : [{ id: m.id, text: textOf(m).slice(0, 200) || '[đính kèm]', ts: m.ts, sender: m.is_self ? 'Bạn' : m.sender_name || name || '' }, ...pins];
+    setPins(next); await savePins(accId, threadId, next);
+    showToast(was ? 'Đã bỏ ghim' : 'Đã ghim tin nhắn');
+  };
+  const hideMessages = (items: Message[]) => {
+    if (!accId || !items.length) return;
+    const go = async () => {
+      const next = new Set(hidden); items.forEach((x) => next.add(x.id));
+      setHidden(next); setSelected(null); await saveHidden(accId, next);
+      showToast(items.length > 1 ? `Đã xoá ${items.length} tin ở máy này` : 'Đã xoá ở máy này');
+    };
+    Alert.alert('Xoá ở máy này?', `${items.length > 1 ? `${items.length} tin` : 'Tin này'} sẽ bị ẩn trên máy này. Zalo thật và người khác vẫn thấy.`, [
+      { text: 'Huỷ', style: 'cancel' }, { text: 'Xoá', style: 'destructive', onPress: go },
+    ]);
+  };
+  const askRemind = (m: Message) => {
+    const after = (min: number) => new Date(Date.now() + min * 60000);
+    const tomorrow8 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); return d; };
+    const set = async (d: Date, label: string) => {
+      try { await remindAt(d, name || 'Zalo', m); showToast(`Sẽ nhắc ${label}`); }
+      catch (e: any) { Alert.alert('Không đặt nhắc hẹn được', e.message); }
+    };
+    Alert.alert('Nhắc hẹn', 'Nhắc lại tin nhắn này sau:', [
+      { text: '15 phút', onPress: () => set(after(15), 'sau 15 phút') },
+      { text: '1 giờ', onPress: () => set(after(60), 'sau 1 giờ') },
+      { text: '8:00 sáng mai', onPress: () => set(tomorrow8(), 'lúc 8:00 sáng mai') },
+    ], { cancelable: true });
+  };
+  const sheetPreview = () => {
+    const items = sheetItems(); const m = items[0];
+    if (!m) return '';
+    if (items.length > 1) return `🖼️ ${items.length} ảnh`;
+    const t = (m.msg_type || '').toLowerCase();
+    if (t.includes('video')) return '🎥 Video';
+    if (t.includes('photo') || t.includes('image')) return '🖼️ Hình ảnh';
+    return textOf(m) || '[đính kèm]';
+  };
+  const sheetActions = (): SheetAction[] => {
+    const m = actionTarget; if (!m) return [];
+    const items = sheetItems(); const album = items.length > 1;
+    const recalled = m.msg_type === 'recalled';
+    const send = canSend(accId) && !recalled;
+    const run = (fn: () => void) => () => { closeSheet(); fn(); };
+    const a: SheetAction[] = [];
+    if (send) a.push({ key: 'reply', icon: 'arrow-undo-outline', label: 'Trả lời', color: '#7C5CFC', onPress: doReply });
+    if (send) a.push({ key: 'fwd', icon: 'arrow-redo-outline', label: album ? `Chuyển tiếp ${items.length} ảnh` : 'Chuyển tiếp', color: colors.primary, onPress: () => doForward(true) });
+    if (send && album) a.push({ key: 'fwd1', icon: 'image-outline', label: 'Chuyển tiếp ảnh này', color: colors.primary, onPress: () => doForward(false) });
+    if (send && !isCloudThread) a.push({ key: 'cloud', icon: 'cloud-upload-outline', label: 'Lưu My Documents', color: '#0EA5E9', onPress: doSaveCloud });
+    if (send && m.is_self) a.push({ key: 'undo', icon: 'refresh-circle-outline', label: 'Thu hồi', color: '#F97316', onPress: doUndo });
+    if (!recalled) a.push({ key: 'copy', icon: 'copy-outline', label: 'Sao chép', color: colors.primary, onPress: run(() => doCopy(album ? items : [m])) });
+    if (!recalled) a.push({ key: 'pin', icon: isPinned(m.id) ? 'pin' : 'pin-outline', label: isPinned(m.id) ? 'Bỏ ghim' : 'Ghim', color: '#F97316', onPress: run(() => togglePin(m)) });
+    if (!recalled) a.push({ key: 'remind', icon: 'alarm-outline', label: 'Nhắc hẹn', color: '#DC2626', onPress: run(() => askRemind(m)) });
+    a.push({ key: 'multi', icon: 'checkmark-done-circle-outline', label: 'Chọn nhiều', color: colors.primary, onPress: run(() => setSelected(new Set(items.map((x) => x.id)))) });
+    if (isAdmin && !recalled) a.push({ key: 'sc', icon: 'flash-outline', label: 'Tạo tin nhắn nhanh', color: colors.primary, onPress: doAddShortcut });
+    if (hasRealText(m)) {
+      a.push({ key: 'tr', icon: 'language-outline', label: 'Dịch', color: colors.primary, onPress: run(() => translate(m)) });
+      a.push({ key: 'tts', icon: 'volume-high-outline', label: 'Đọc văn bản', color: '#7C5CFC', onPress: run(() => speak(m)) });
+    }
+    a.push({ key: 'info', icon: 'information-circle-outline', label: 'Chi tiết', color: colors.textMuted, onPress: run(() => Alert.alert('Chi tiết tin nhắn', detailText(m, name))) });
+    a.push({ key: 'del', icon: 'trash-outline', label: 'Xoá ở máy này', color: colors.danger, onPress: run(() => hideMessages(items)) });
+    return a;
+  };
+  const selectedMsgs = () => (selected ? messages.filter((m) => selected.has(m.id)) : []);
+  const toggleSelect = (ids: string[]) => setSelected((cur) => {
+    if (!cur) return cur;
+    const next = new Set(cur); const allOn = ids.every((id) => next.has(id));
+    ids.forEach((id) => (allOn ? next.delete(id) : next.add(id)));
+    return next;
+  });
+  // Mo tu ket qua tim kiem: tai lui toi tin can xem, cuon toi va nhay sang
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ id: string; ts?: number | null; quiet?: boolean } | null>(focusMsgId ? { id: focusMsgId, ts: focusTs } : null);
+  const focusDone = useRef(!focusMsgId); const focusBusy = useRef(false);
+  // Cham khung trich dan -> nhay toi tin goc (tai lui neu chua co)
+  const jumpToQuote = (q: MessageQuote) => {
+    if (!q.msgId) return;
+    focusDone.current = false; jumping.current = true;
+    setFocus({ id: q.msgId, ts: q.ts });
+  };
+  useEffect(() => {
+    if (!focus || focusDone.current || focusBusy.current || !messages.length || !api || !activeAccount) return;
+    const focusMsgId = focus.id; const focusTs = focus.ts;
+    if (messages.some((m) => m.id === focusMsgId)) {
+      focusDone.current = true; jumping.current = true;
+      setFlashId(focusMsgId);
+      setTimeout(() => {
+        const idx = renderDataRef.current.findIndex((it) => (it.type === 'msg' ? it.message.id === focusMsgId : it.items.some((x) => x.id === focusMsgId)));
+        if (idx >= 0) listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.4, animated: true });
+      }, 350);
+      setTimeout(() => setFlashId(null), 2600);
+      return;
+    }
+    const notFound = () => { focusDone.current = true; Alert.alert('Không tìm thấy tin gốc', 'Tin này đã bị xoá / thu hồi, hoặc cũ hơn phần tin đã đồng bộ về máy chủ.'); };
+    if (focusTs && messages[0].ts < focusTs) return notFound(); // da tai qua moc thoi gian ma khong thay
+    focusBusy.current = true;
+    api.listMessages(activeAccount.id, threadId, { limit: 200, before: messages[0].ts })
+      .then((older) => {
+        if (!older.length) return notFound();
+        setMessages((prev) => { const ids = new Set(prev.map((m) => m.id)); return [...older.filter((m) => !ids.has(m.id)), ...prev].sort((a, b) => a.ts - b.ts); });
+      })
+      .catch(() => notFound())
+      .finally(() => { focusBusy.current = false; });
+  }, [messages, api, activeAccount, threadId, focus]);
+  const renderDataRef = useRef<RenderItem[]>([]);
+
+  const jumpToPin = (p: Pin) => {
+    const idx = renderData.findIndex((it) => (it.type === 'msg' ? it.message.id === p.id : it.items.some((x) => x.id === p.id)));
+    if (idx < 0) return Alert.alert(`Tin ghim · ${p.sender}`, p.text);
+    listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.4, animated: true });
+  };
+
   // Gom anh lien tiep thanh album
+  const allMessages = messages;
   const renderData = useMemo<RenderItem[]>(() => {
+    const messages = allMessages.filter((m) => !hidden.has(m.id));
     const out: RenderItem[] = [];
     let i = 0;
     while (i < messages.length) {
@@ -347,9 +484,22 @@ export function ChatScreen({ route, navigation }: any) {
       i++;
     }
     return out;
-  }, [messages]);
+  }, [allMessages, hidden]);
 
-  const renderItem = ({ item, index }: { item: RenderItem; index: number }) => {
+  renderDataRef.current = renderData;
+  const renderItem = (p: { item: RenderItem; index: number }) => {
+    const ids = p.item.type === 'msg' ? [p.item.message.id] : p.item.items.map((x) => x.id);
+    const inner = flashId && ids.includes(flashId) ? <View style={styles.flash}>{renderInner(p)}</View> : renderInner(p);
+    if (!selected) return inner;
+    const on = ids.every((id) => selected.has(id));
+    return (
+      <TouchableOpacity activeOpacity={0.7} onPress={() => toggleSelect(ids)} style={[styles.selRow, on && styles.selRowOn]}>
+        <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={on ? colors.primary : colors.textLight} style={styles.selIcon} />
+        <View style={{ flex: 1 }} pointerEvents="none">{inner}</View>
+      </TouchableOpacity>
+    );
+  };
+  const renderInner = ({ item, index }: { item: RenderItem; index: number }) => {
     const prev = renderData[index - 1];
     const stampAt = (i: number) => i === 0 || (!!renderData[i] && !!renderData[i - 1]
       && (renderData[i].ts - renderData[i - 1].ts >= STAMP_GAP || dayKey(renderData[i].ts) !== dayKey(renderData[i - 1].ts)));
@@ -392,6 +542,7 @@ export function ChatScreen({ route, navigation }: any) {
           showHeart={isLastOfRun}
           onHeart={heart}
           onForward={(x) => openForward([x])}
+          onQuotePress={jumpToQuote}
         />
         {expandedId === m.id ? (
           <Text style={[styles.tapStatus, m.is_self ? styles.tapStatusSelf : styles.tapStatusOther]}>
@@ -404,6 +555,13 @@ export function ChatScreen({ route, navigation }: any) {
 
   return (
     <View style={styles.root}>
+      {selected ? (
+        <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
+          <TouchableOpacity onPress={() => setSelected(null)} hitSlop={10} style={styles.hIcon}><Ionicons name="close" size={26} color="#fff" /></TouchableOpacity>
+          <Text style={[styles.hName, { flex: 1 }]}>Đã chọn {selected.size}</Text>
+          <TouchableOpacity onPress={() => setSelected(new Set(messages.filter((m) => !hidden.has(m.id)).map((m) => m.id)))} hitSlop={8} style={styles.hIcon}><Text style={styles.selAll}>Chọn tất cả</Text></TouchableOpacity>
+        </View>
+      ) : (
       <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
         <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={10} style={styles.hIcon}>
           <Ionicons name="chevron-back" size={28} color="#fff" />
@@ -420,6 +578,22 @@ export function ChatScreen({ route, navigation }: any) {
         )}
         <TouchableOpacity hitSlop={8} style={styles.hIcon} onPress={() => navigation.navigate('ThreadInfo', { threadId, threadType, name, avatar })}><Ionicons name="list-outline" size={27} color="#fff" /></TouchableOpacity>
       </View>
+      )}
+
+      {/* Tin da ghim (tren may nay) */}
+      {pins.length && !selected ? (
+        <TouchableOpacity style={styles.pinBar} onPress={() => jumpToPin(pins[0])} onLongPress={() => togglePin({ id: pins[0].id } as Message)}>
+          <Ionicons name="pin" size={18} color="#F97316" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.pinTitle} numberOfLines={1}>Tin ghim{pins.length > 1 ? ` (${pins.length})` : ''} · {pins[0].sender}</Text>
+            <Text style={styles.pinText} numberOfLines={1}>{pins[0].text}</Text>
+          </View>
+          {pins.length > 1 ? (
+            <TouchableOpacity hitSlop={8} onPress={() => Alert.alert('Tin đã ghim', pins.map((p, i) => `${i + 1}. ${p.sender}: ${p.text}`).join('\n\n'))}><Text style={styles.pinMore}>Xem</Text></TouchableOpacity>
+          ) : null}
+          <TouchableOpacity hitSlop={8} onPress={() => togglePin({ id: pins[0].id } as Message)}><Ionicons name="close" size={18} color={colors.textMuted} /></TouchableOpacity>
+        </TouchableOpacity>
+      ) : null}
 
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
         <FlatList
@@ -428,7 +602,10 @@ export function ChatScreen({ route, navigation }: any) {
           keyExtractor={(it) => it.id}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+          onContentSizeChange={() => { if (!jumping.current) listRef.current?.scrollToEnd({ animated: false }); }}
+          onScrollToIndexFailed={(info) => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
+          onScrollBeginDrag={() => { jumping.current = true; }}
+          onEndReached={() => { jumping.current = false; }}
           ListHeaderComponent={
             <View style={styles.loadOlderWrap}>
               {loadingOlder ? <ActivityIndicator color={colors.textMuted} /> :
@@ -457,7 +634,14 @@ export function ChatScreen({ route, navigation }: any) {
         ) : null}
 
         {recording ? <Text style={styles.recordingHint}>● Đang ghi âm... chạm ⏹ để gửi</Text> : null}
-        {!canSend(activeAccount?.id) ? (
+        {selected ? (
+          <View style={[styles.selBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+            {canSend(accId) ? <SelBtn icon="arrow-redo-outline" label="Chuyển tiếp" disabled={!selected.size} onPress={() => { const it = selectedMsgs(); setSelected(null); openForward(it); }} /> : null}
+            <SelBtn icon="copy-outline" label="Sao chép" disabled={!selected.size} onPress={() => { doCopy(selectedMsgs()); setSelected(null); }} />
+            {canSend(accId) && !isCloudThread ? <SelBtn icon="cloud-upload-outline" label="My Documents" disabled={!selected.size} onPress={() => { const it = selectedMsgs(); setSelected(null); saveToCloud(it); }} /> : null}
+            <SelBtn icon="trash-outline" label="Xoá" danger disabled={!selected.size} onPress={() => hideMessages(selectedMsgs())} />
+          </View>
+        ) : !canSend(activeAccount?.id) ? (
           <View style={[styles.readOnlyBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
             <Ionicons name="eye-outline" size={18} color={colors.textMuted} />
             <Text style={styles.readOnlyText}>Bạn chỉ được xem Zalo này, không được gửi tin</Text>
@@ -500,15 +684,10 @@ export function ChatScreen({ route, navigation }: any) {
 
       <MessageActionSheet
         message={actionTarget}
-        albumCount={actionAlbum?.length ?? 0}
-        onClose={() => { setActionTarget(null); setActionAlbum(null); }}
-        onReact={doReact}
-        onReply={doReply}
-        onForward={() => doForward(true)}
-        onForwardOne={() => doForward(false)}
-        onSaveCloud={isCloudThread ? undefined : doSaveCloud}
-        onAddShortcut={isAdmin ? doAddShortcut : undefined}
-        onUndo={doUndo}
+        preview={sheetPreview()}
+        actions={sheetActions()}
+        onClose={closeSheet}
+        onReact={canSend(accId) && actionTarget?.msg_type !== 'recalled' ? doReact : undefined}
       />
 
       <ShortcutPanel
@@ -525,7 +704,29 @@ export function ChatScreen({ route, navigation }: any) {
   );
 }
 
+function SelBtn({ icon, label, onPress, danger, disabled }: { icon: any; label: string; onPress: () => void; danger?: boolean; disabled?: boolean }) {
+  const c = disabled ? colors.textLight : danger ? colors.danger : colors.primary;
+  return (
+    <TouchableOpacity style={styles.selBtn} onPress={onPress} disabled={disabled}>
+      <Ionicons name={icon} size={24} color={c} />
+      <Text style={[styles.selBtnText, { color: c }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
+  flash: { backgroundColor: 'rgba(250,204,21,0.28)' },
+  selRow: { flexDirection: 'row', alignItems: 'center' },
+  selRowOn: { backgroundColor: 'rgba(0,104,255,0.08)' },
+  selIcon: { paddingLeft: 8, paddingRight: 2 },
+  selAll: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  selBar: { flexDirection: 'row', justifyContent: 'space-around', paddingTop: 10, backgroundColor: colors.bg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  selBtn: { alignItems: 'center', minWidth: 70 },
+  selBtnText: { fontSize: 12.5, marginTop: 3, fontWeight: '600' },
+  pinBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.bg, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  pinTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+  pinText: { fontSize: 13, color: colors.textMuted, marginTop: 1 },
+  pinMore: { fontSize: 13, color: colors.primary, fontWeight: '600' },
   readOnlyBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 12, backgroundColor: colors.bg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   readOnlyText: { fontSize: 14, color: colors.textMuted },
   toastWrap: { position: 'absolute', left: 0, right: 0, top: '45%', alignItems: 'center' },
@@ -556,6 +757,6 @@ const styles = StyleSheet.create({
   replyContent: { fontSize: 13, color: colors.textMuted, marginTop: 1 },
   inputBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingTop: 8, gap: 4, backgroundColor: colors.bg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   inputIcon: { padding: 6 },
-  input: { flex: 1, fontSize: 17, color: colors.text, maxHeight: 110, paddingHorizontal: 6, paddingVertical: 6 },
+  input: { flex: 1, fontSize: 16, color: colors.text, maxHeight: 110, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 8, backgroundColor: colors.bgMuted, borderRadius: 20, minHeight: 38 },
   sendBtn: { backgroundColor: colors.primary, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', marginLeft: 2 },
 });

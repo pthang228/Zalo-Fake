@@ -1,73 +1,82 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Modal, StyleSheet, Text, TouchableOpacity, View, Easing } from 'react-native';
-import { Call } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { LiveCall } from '../types';
 import { Avatar } from './Avatar';
 import { colors } from '../theme';
 
-// Man hinh "cuoc goi den" toan man hinh.
-// LUU Y: Chi hien thi + thong bao. Khong nghe/goi audio that duoc (gioi han Zalo).
-export function IncomingCallModal({ call, onDismiss }: { call: Call | null; onDismiss: () => void }) {
+// Cuoc goi den toan man hinh: Nghe (thoai / video) hoac Tu choi. Nguoi khong co quyen gui chi xem.
+export function IncomingCallModal({ call, accountName, canAnswer, onAnswer, onReject, onDismiss }: {
+  call: LiveCall | null; accountName?: string | null; canAnswer: boolean;
+  onAnswer: (video: boolean) => void; onReject: () => Promise<void> | void; onDismiss: () => void;
+}) {
   const pulse = useRef(new Animated.Value(1)).current;
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!call) return;
-    const anim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1.12, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ])
-    );
+    setBusy(false);
+    const anim = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 1.1, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+    ]));
     anim.start();
     return () => anim.stop();
   }, [call, pulse]);
 
   if (!call) return null;
-  const isVideo = call.call_type === 'video';
-
   return (
-    <Modal visible transparent animationType="fade">
+    <Modal visible transparent animationType="fade" onRequestClose={onDismiss}>
       <View style={styles.overlay}>
         <View style={styles.top}>
-          <Text style={styles.callType}>{isVideo ? 'Cuoc goi video den' : 'Cuoc goi thoai den'}</Text>
-          <Animated.View style={{ transform: [{ scale: pulse }], marginVertical: 24 }}>
-            <Avatar uri={null} name={call.peer_name || call.peer_id} size={120} />
+          <Text style={styles.callType}>{call.video ? 'Cuộc gọi video đến' : 'Cuộc gọi thoại đến'}</Text>
+          {accountName ? <Text style={styles.via}>qua Zalo {accountName}</Text> : null}
+          <Animated.View style={{ transform: [{ scale: pulse }], marginVertical: 28 }}>
+            <Avatar uri={null} name={call.peerName || call.peerId} size={120} />
           </Animated.View>
-          <Text style={styles.name}>{call.peer_name || call.peer_id || 'Khong ro'}</Text>
-          <Text style={styles.sub}>Zalo dang goi...</Text>
-          <View style={styles.warnBox}>
-            <Text style={styles.warn}>
-              ⚠️ Chi hien thong bao. Khong the nghe/goi truc tiep trong app (gioi han cua Zalo).
-            </Text>
-          </View>
+          <Text style={styles.name}>{call.peerName || call.peerId || 'Không rõ'}</Text>
+          <Text style={styles.sub}>Đang gọi…</Text>
+          {!canAnswer ? <Text style={styles.warn}>Bạn chỉ được xem Zalo này, không nghe máy được.</Text> : null}
         </View>
 
         <View style={styles.actions}>
-          <TouchableOpacity style={styles.btn} onPress={onDismiss}>
-            <Text style={[styles.btnIcon, styles.decline]}>✕</Text>
-            <Text style={styles.btnLabel}>Bo qua</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.btn} onPress={onDismiss}>
-            <Text style={[styles.btnIcon, styles.accept]}>✓</Text>
-            <Text style={styles.btnLabel}>Da xem</Text>
-          </TouchableOpacity>
+          {canAnswer ? (
+            <>
+              <Btn color="#E4483B" icon="call" rotate label="Từ chối" disabled={busy} onPress={async () => { setBusy(true); await onReject(); }} />
+              {call.video ? <Btn color="#0068FF" icon="videocam" label="Nghe video" disabled={busy} onPress={() => onAnswer(true)} /> : null}
+              <Btn color="#22C55E" icon="call" label={call.video ? 'Chỉ nghe' : 'Nghe'} disabled={busy} onPress={() => onAnswer(false)} />
+            </>
+          ) : (
+            <Btn color="rgba(255,255,255,0.2)" icon="close" label="Đóng" onPress={onDismiss} />
+          )}
         </View>
+        {busy ? <ActivityIndicator color="#fff" style={{ position: 'absolute', bottom: 30, alignSelf: 'center' }} /> : null}
       </View>
     </Modal>
+  );
+}
+
+function Btn({ color, icon, label, onPress, rotate, disabled }: { color: string; icon: any; label: string; onPress: () => void; rotate?: boolean; disabled?: boolean }) {
+  return (
+    <TouchableOpacity style={styles.btn} onPress={onPress} disabled={disabled}>
+      <View style={[styles.circle, { backgroundColor: color }]}>
+        <Ionicons name={icon} size={30} color="#fff" style={rotate ? { transform: [{ rotate: '135deg' }] } : undefined} />
+      </View>
+      <Text style={styles.btnLabel}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: colors.callBg, justifyContent: 'space-between', paddingVertical: 80 },
   top: { alignItems: 'center', paddingHorizontal: 24 },
-  callType: { color: '#B8C4CE', fontSize: 15 },
+  callType: { color: 'rgba(255,255,255,0.75)', fontSize: 16 },
+  via: { color: 'rgba(255,255,255,0.5)', fontSize: 13, marginTop: 4 },
   name: { color: '#fff', fontSize: 28, fontWeight: '700' },
-  sub: { color: '#B8C4CE', fontSize: 15, marginTop: 8 },
-  warnBox: { marginTop: 28, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: 12, marginHorizontal: 8 },
-  warn: { color: '#E8B84B', fontSize: 13, textAlign: 'center', lineHeight: 18 },
-  actions: { flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 40 },
-  btn: { alignItems: 'center', gap: 8 },
-  btnIcon: { color: '#fff', fontSize: 28, width: 68, height: 68, borderRadius: 34, textAlign: 'center', lineHeight: 68, overflow: 'hidden' },
-  decline: { backgroundColor: colors.danger },
-  accept: { backgroundColor: colors.online },
-  btnLabel: { color: '#fff', fontSize: 14 },
+  sub: { color: 'rgba(255,255,255,0.7)', fontSize: 15, marginTop: 6 },
+  warn: { color: '#FCD34D', fontSize: 13, marginTop: 16, textAlign: 'center' },
+  actions: { flexDirection: 'row', justifyContent: 'space-evenly', paddingHorizontal: 24 },
+  btn: { alignItems: 'center', width: 90 },
+  circle: { width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center' },
+  btnLabel: { color: '#fff', fontSize: 14, marginTop: 8 },
 });

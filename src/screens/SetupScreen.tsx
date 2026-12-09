@@ -2,14 +2,17 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useApp } from '../state/AppContext';
 import { ApiClient } from '../api/client';
-import { colors } from '../theme';
+import { Ionicons } from '@expo/vector-icons';
+import { cardShadow, colors } from '../theme';
 import { DEFAULT_BACKEND_URL } from '../appConfig';
 
 // Dang nhap: nhan vien / admin bang ten + mat khau; chu he thong bang ma quan tri (API_TOKEN).
 export function SetupScreen({ navigation }: any) {
   const { configure, loginWithPassword, settings, needsLogin } = useApp();
   const [mode, setMode] = useState<'user' | 'token'>('user');
-  const [baseUrl, setBaseUrl] = useState(settings?.baseUrl || DEFAULT_BACKEND_URL);
+  // Ban web chay tren may tinh (Expo web): mac dinh tro vao backend demo cung may
+  const webDefault = Platform.OS === 'web' && typeof window !== 'undefined' ? `http://${window.location.hostname}:8090` : null;
+  const [baseUrl, setBaseUrl] = useState(webDefault || settings?.baseUrl || DEFAULT_BACKEND_URL);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
@@ -50,8 +53,12 @@ export function SetupScreen({ navigation }: any) {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <View style={styles.logo}><Text style={styles.logoText}>Zalo<Text style={{ color: colors.text }}>Fake</Text></Text></View>
-        <Text style={styles.subtitle}>{needsLogin ? 'Đăng nhập để tiếp tục' : 'Đổi tài khoản / máy chủ'}</Text>
+        <View style={styles.hero}>
+          <View style={styles.logoCircle}><Ionicons name="chatbubbles" size={38} color={colors.primary} /></View>
+          <Text style={styles.logoText}>ZaloFake</Text>
+          <Text style={styles.subtitle}>{needsLogin ? 'Đăng nhập để tiếp tục' : 'Đổi tài khoản / máy chủ'}</Text>
+        </View>
+        <View style={styles.card}>
 
         <View style={styles.seg}>
           {([['user', 'Nhân viên / Admin'], ['token', 'Mã quản trị']] as const).map(([k, label]) => (
@@ -85,6 +92,7 @@ export function SetupScreen({ navigation }: any) {
         <TouchableOpacity style={[styles.button, busy && styles.buttonDisabled]} onPress={onSubmit} disabled={busy}>
           {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Đăng nhập</Text>}
         </TouchableOpacity>
+        </View>
         {mode === 'user' ? <Text style={styles.foot}>Chưa có tài khoản? Nhờ admin công ty tạo cho bạn.</Text> : null}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -92,11 +100,13 @@ export function SetupScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.bg },
-  container: { padding: 24, paddingTop: 70 },
-  logo: { alignItems: 'center', marginBottom: 8 },
-  logoText: { fontSize: 40, fontWeight: '800', color: colors.primary },
-  subtitle: { textAlign: 'center', color: colors.textMuted, marginBottom: 24 },
+  flex: { flex: 1, backgroundColor: colors.bgMuted },
+  container: { paddingBottom: 40, flexGrow: 1 },
+  hero: { backgroundColor: colors.primary, alignItems: 'center', paddingTop: 70, paddingBottom: 70, borderBottomLeftRadius: 28, borderBottomRightRadius: 28 },
+  logoCircle: { width: 76, height: 76, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
+  logoText: { fontSize: 30, fontWeight: '800', color: '#fff' },
+  subtitle: { textAlign: 'center', color: 'rgba(255,255,255,0.85)', marginTop: 4, fontSize: 15 },
+  card: { backgroundColor: colors.bg, marginHorizontal: 16, marginTop: -44, borderRadius: 20, padding: 18, ...cardShadow, shadowOpacity: 0.1 },
   seg: { flexDirection: 'row', backgroundColor: colors.bgMuted, borderRadius: 10, padding: 3 },
   segBtn: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 8 },
   segOn: { backgroundColor: colors.bg, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
@@ -104,9 +114,9 @@ const styles = StyleSheet.create({
   segTextOn: { color: colors.text, fontWeight: '700' },
   label: { fontSize: 14, fontWeight: '600', color: colors.text, marginBottom: 6, marginTop: 16 },
   toggle: { color: colors.primary, fontSize: 13, fontWeight: '600', marginTop: 8, textAlign: 'right' },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, backgroundColor: colors.bgMuted, color: colors.text },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, backgroundColor: colors.bgMuted, color: colors.text },
   hint: { fontSize: 12, color: colors.textMuted, marginTop: 6 },
-  button: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 15, alignItems: 'center', marginTop: 28 },
+  button: { backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 15, alignItems: 'center', marginTop: 22 },
   buttonDisabled: { opacity: 0.6 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   foot: { textAlign: 'center', color: colors.textMuted, fontSize: 13, marginTop: 16 },

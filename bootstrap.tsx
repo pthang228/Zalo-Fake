@@ -18,7 +18,7 @@ function ErrorScreen({ where, err }: { where: string; err: any }) {
 let capturedError: any = null;
 let notifyReact: ((e: any) => void) | null = null;
 try {
-  const g: any = global as any;
+  const g: any = globalThis as any;
   const prev = g.ErrorUtils?.getGlobalHandler?.();
   g.ErrorUtils?.setGlobalHandler?.((e: any, isFatal: boolean) => {
     if (isFatal) { capturedError = e; if (notifyReact) notifyReact(e); return; }

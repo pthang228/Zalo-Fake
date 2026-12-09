@@ -6,6 +6,7 @@ import { useApp } from '../state/AppContext';
 import { ZaloHeader } from '../components/ZaloHeader';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
+import { EmptyState } from '../components/EmptyState';
 import { Contact } from '../types';
 
 type Tab = 'friends' | 'groups';
@@ -87,7 +88,7 @@ export function ContactsScreen({ navigation }: any) {
               </View>
             </TouchableHighlight>
           )}
-          ListEmptyComponent={<View style={styles.center}><Text style={styles.empty}>Chưa có {tab === 'friends' ? 'bạn bè' : 'nhóm'}. Kéo xuống tab Cá nhân để đồng bộ.</Text></View>}
+          ListEmptyComponent={<EmptyState icon={tab === 'friends' ? 'people-outline' : 'people-circle-outline'} title={`Chưa có ${tab === 'friends' ? 'bạn bè' : 'nhóm'}`} sub="Admin đồng bộ danh bạ ở tab Cá nhân → Dữ liệu." />}
           contentContainerStyle={sections.length === 0 && styles.grow}
         />
       )}

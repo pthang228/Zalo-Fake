@@ -71,7 +71,10 @@ export async function resolveBackend(s: Settings): Promise<Settings> {
     const r = await fetch(`${clean(pick)}/api/tunnel`, { headers: { Authorization: `Bearer ${s.token}` } });
     const j = await r.json();
     if (typeof j?.url === 'string' && TRYCF.test(j.url)) tunnel = clean(j.url);
-    if (typeof j?.lan === 'string' && PRIVATE_LAN.test(j.lan)) lan = clean(j.lan);
+    // Chi lay IP Wi-Fi backend bao khi dia chi Wi-Fi dang luu KHONG dung duoc (dang o ngoai / IP vua doi).
+    // Dang vao duoc bang dia chi cu (vd. localhost, IP da nhap tay) thi giu nguyen: may chay backend co the
+    // co nhieu card mang, IP backend tu bao chua chac goi duoc tu may nay.
+    if (pick !== lan && typeof j?.lan === 'string' && PRIVATE_LAN.test(j.lan)) lan = clean(j.lan);
     if (typeof j?.beacon === 'string' && j.beacon) beacon = j.beacon;
   } catch { /* backend cu chua co /api/tunnel */ }
   return { ...s, baseUrl: clean(pick), lanUrl: lan, tunnelUrl: tunnel, beacon };

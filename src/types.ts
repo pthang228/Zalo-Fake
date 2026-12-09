@@ -55,6 +55,13 @@ export interface Message {
   reactions?: Record<string, string[]> | null;
   sent_by_name?: string; // nhan vien da gui tin nay qua ZaloFake
   recalled?: boolean;
+  quote?: MessageQuote | null; // tin nay tra loi tin nao
+}
+
+// Vet noi "tra loi tin" kieu Zalo
+export interface MessageQuote {
+  msgId: string | null; cliMsgId: string | null; ownerId: string | null; isSelf: boolean;
+  sender: string | null; text: string; thumb: string | null; ts: number | null;
 }
 
 // Phim tat gui nhanh (anh+video phong, quy dinh, khuyen mai, bang gia, QR, dia chi)
@@ -180,7 +187,9 @@ export type WsEvent =
   | { type: 'seen'; accountId: string; threadId: string }
   | { type: 'delivered'; accountId: string; threadId: string }
   | { type: 'calendar_changed'; accountId: string; dates: string[]; source: 'sheet' | 'app'; by?: string }
-  | { type: 'irregular_changed'; companyId: string; date: string };
+  | { type: 'irregular_changed'; companyId: string; date: string }
+  | { type: 'call_incoming'; accountId: string; call: LiveCall }
+  | { type: 'call_state'; accountId: string; call: LiveCall };
 
 // --- Cong ty -> admin -> Zalo -> nhan vien ---
 export type Role = 'owner' | 'admin' | 'staff';
@@ -238,4 +247,21 @@ export interface CalendarResp {
 export interface IrregularReport {
   items: IrregularShift[];
   totals: { count: number; revenue: number; deposit: number; paid: number; unpaid: number };
+}
+
+// Cuoc goi that qua backend (WebRTC <-> Zalo)
+export interface LiveCall {
+  id: string; accountId: string; direction: 'incoming' | 'outgoing'; video: boolean;
+  state: 'ringing' | 'connecting' | 'active' | 'ended';
+  peerId: string; peerName: string | null; threadId: string; handledBy: string | null;
+  startedAt: number; answeredAt: number | null; endedAt: number | null; reason: string | null;
+}
+
+// Tim kiem kieu Zalo
+export type SearchFilter = 'link' | 'file' | null;
+export interface SearchContact { id: string; type: 'user' | 'group'; name: string | null; avatar: string | null; stranger?: boolean }
+export interface SearchAll {
+  q: string; accentInsensitive: boolean;
+  contacts: SearchContact[]; groups: SearchContact[];
+  messages: { total: number; threads: number; items: { thread: SearchContact; count: number; message: Message }[] };
 }

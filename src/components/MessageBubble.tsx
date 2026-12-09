@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { Message } from '../types';
+import { Message, MessageQuote } from '../types';
 import { colors } from '../theme';
 import { Avatar } from './Avatar';
 import { VoiceBubble } from './VoiceBubble';
@@ -134,7 +134,22 @@ function boxSize(ratio?: number) {
 
 const LONG_TEXT = 420;
 
-export function MessageBubble({ message, showSender, showAvatar, showTime = true, showHeart, onLongPress, onPress, onOpenVideo, onForward, onHeart }: {
+// Khung trich dan tin duoc tra loi (vach xanh + ten + noi dung), cham -> nhay toi tin goc
+function QuoteBox({ q, self, onPress }: { q: MessageQuote; self: boolean; onPress?: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={[styles.quote, self ? styles.quoteSelf : styles.quoteOther]}>
+      <View style={styles.quoteBar} />
+      {q.thumb ? <Image source={{ uri: q.thumb }} style={styles.quoteThumb} contentFit="cover" /> : null}
+      <View style={{ flexShrink: 1 }}>
+        <Text style={styles.quoteName} numberOfLines={1}>{q.isSelf ? 'Bạn' : q.sender || 'Tin nhắn'}</Text>
+        <Text style={styles.quoteText} numberOfLines={2}>{q.text}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+export function MessageBubble({ message, showSender, showAvatar, showTime = true, showHeart, onLongPress, onPress, onOpenVideo, onForward, onHeart, onQuotePress }: {
+  onQuotePress?: (q: MessageQuote) => void;
   message: Message; showSender?: boolean; showAvatar?: boolean; showTime?: boolean; showHeart?: boolean;
   onLongPress?: (m: Message) => void; onPress?: () => void; onOpenVideo?: (url: string) => void;
   onForward?: (m: Message) => void; onHeart?: (m: Message) => void;
@@ -152,6 +167,7 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
   };
 
   const recalled = message.msg_type === 'recalled';
+  let quoteInside = false; // tin chu: khung trich dan nam TRONG bong bong
   const forwardable = !recalled && (media.kind === 'image' || media.kind === 'video' || media.kind === 'file');
   const fwd = onForward && forwardable ? <ForwardButton onPress={() => onForward(message)} /> : null;
   const hasReactions = !!message.reactions && Object.values(message.reactions).some((u) => u?.length);
@@ -230,8 +246,10 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
     // Tin chu: dai thi rut gon + "Xem them" nhu Zalo
     const content = message.content || '';
     const long = !expanded && content.length > LONG_TEXT;
+    quoteInside = true;
     return (
       <View style={bubbleStyle}>
+        {message.quote ? <QuoteBox q={message.quote} self={self} onPress={() => onQuotePress?.(message.quote!)} /> : null}
         <Text style={styles.text}>
           {long ? content.slice(0, LONG_TEXT).trimEnd() + '... ' : content}
           {long ? <Text style={styles.more} onPress={() => setExpanded(true)}>Xem thêm</Text> : null}
@@ -241,6 +259,7 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
     );
   };
 
+  const inner = renderInner();
   return (
     <Pressable
       onPress={onPress}
@@ -254,8 +273,10 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
       {self ? fwd : null}
       <View style={styles.content}>
         {!self && showSender && message.sender_name ? <Text style={styles.sender}>{message.sender_name}</Text> : null}
+        {/* Tin anh/file/... tra loi: khung trich dan nam tren */}
+        {message.quote && !quoteInside ? <QuoteBox q={message.quote} self={self} onPress={() => onQuotePress?.(message.quote!)} /> : null}
         <View>
-          {renderInner()}
+          {inner}
           {corner}
         </View>
       </View>
@@ -273,6 +294,13 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
 }
 
 const styles = StyleSheet.create({
+  quote: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, paddingVertical: 6, paddingRight: 10, marginBottom: 6, overflow: 'hidden', minWidth: 140 },
+  quoteSelf: { backgroundColor: 'rgba(0,104,255,0.08)' },
+  quoteOther: { backgroundColor: '#F1F3F5' },
+  quoteBar: { width: 3, alignSelf: 'stretch', backgroundColor: colors.primary, borderRadius: 2 },
+  quoteThumb: { width: 36, height: 36, borderRadius: 4 },
+  quoteName: { fontSize: 13, fontWeight: '700', color: colors.text },
+  quoteText: { fontSize: 13.5, color: colors.textMuted, marginTop: 1 },
   wrap: { flexDirection: 'row', marginVertical: 3, paddingHorizontal: 10, alignItems: 'flex-end' },
   wrapCorner: { marginBottom: 14 },
   wrapSelf: { justifyContent: 'flex-end' },

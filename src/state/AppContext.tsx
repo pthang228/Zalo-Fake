@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState,
 import { AppState as RNAppState } from 'react-native';
 import { ApiClient } from '../api/client';
 import { WsManager } from '../api/ws';
-import { Account, Call, Me, Settings, WsEvent } from '../types';
+import { Account, LiveCall, Me, Settings, WsEvent } from '../types';
 import * as storage from './storage';
 import { notifyCall, notifyMessage, setupNotifications } from '../notify';
 import { DEFAULT_BACKEND_URL, DEFAULT_API_TOKEN } from '../appConfig';
@@ -16,7 +16,7 @@ interface AppState {
   accounts: Account[];
   activeAccountId: string | null;
   activeAccount: Account | null;
-  incomingCall: Call | null;
+  incomingCall: LiveCall | null;   // cuoc goi den dang do chuong (WebRTC qua backend)
   unreadTotal: number;
   me: Me | null;                  // nguoi dang dung app (chu he thong / admin / nhan vien)
   needsLogin: boolean;            // token het han / bi khoa -> hien man dang nhap
@@ -51,7 +51,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [wsConnected, setWsConnected] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
-  const [incomingCall, setIncomingCall] = useState<Call | null>(null);
+  const [incomingCall, setIncomingCall] = useState<LiveCall | null>(null);
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [me, setMe] = useState<Me | null>(null);
   const [needsLogin, setNeedsLogin] = useState(false);
@@ -128,17 +128,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (ev.type === 'message' && !ev.message.is_self && !mutedRef.current.has(ev.message.thread_id)) {
       const name = ev.message.sender_name || 'Tin nhan moi';
       notifyMessage(name, ev.message.content || '[dinh kem]');
-    } else if (ev.type === 'call') {
+    } else if (ev.type === 'call_incoming') {
       setIncomingCall(ev.call);
-      const who = ev.call.peer_name || 'Ai do';
-      notifyCall(
-        `Cuoc goi ${ev.call.call_type === 'video' ? 'video' : 'thoai'} den`,
-        `${who} dang goi...`
-      );
+      notifyCall(ev.call.video ? 'Cuộc gọi video đến' : 'Cuộc gọi thoại đến', `${ev.call.peerName || 'Ai đó'} đang gọi…`);
+    } else if (ev.type === 'call_state') {
+      // Nguoi khac da nghe / nguoi goi cup may -> tat man do chuong
+      setIncomingCall((cur) => (cur && cur.id === ev.call.id && ev.call.state !== 'ringing' ? null : cur));
     } else if (ev.type === 'account_status') {
       refreshAccounts();
       if (ev.status === 'error') {
-        notifyMessage('ZaloFake — Cần đăng nhập lại', 'Một tài khoản Zalo đã hết phiên. Mở app → Cá nhân → Đăng nhập.');
+        notifyMessage('ZaloFake — Cần đăng nhập lại', 'Một tài khoản Zalo đã hết phiên. Admin cần đăng nhập lại (Cá nhân → Đăng nhập).');
       }
     }
   }, [refreshAccounts, refreshUnread]);
