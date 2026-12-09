@@ -1,12 +1,16 @@
-import React, { useCallback, useLayoutEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { useApp } from '../state/AppContext';
+import { Avatar } from '../components/Avatar';
+import { EmptyState } from '../components/EmptyState';
 import { colors } from '../theme';
 import { AdminUser, AuditEntry, Company } from '../types';
 
-type Tab = 'users' | 'zalo' | 'audit' | 'company';
+export type AdminTab = 'users' | 'zalo' | 'audit' | 'company';
+const TITLE: Record<AdminTab, string> = { users: 'Nhân viên', zalo: 'Zalo & lịch phòng', audit: 'Nhật ký hoạt động', company: 'Công ty' };
 const ROLE: Record<string, string> = { owner: 'Chủ hệ thống', admin: 'Admin', staff: 'Nhân viên' };
 const ACTION: Record<string, string> = {
   login: 'Đăng nhập', send_text: 'Gửi tin', send_media: 'Gửi ảnh/video', send_sticker: 'Gửi sticker', send_voice: 'Gửi ghi âm', forward: 'Chuyển tiếp',
@@ -15,23 +19,61 @@ const ACTION: Record<string, string> = {
   user_create: 'Tạo tài khoản', user_update: 'Sửa tài khoản', password_change: 'Đổi mật khẩu', zalo_add: 'Thêm Zalo', zalo_remove: 'Xoá Zalo', zalo_logout: 'Đăng xuất Zalo',
   zalo_move: 'Chuyển Zalo sang công ty', company_create: 'Tạo công ty', company_rename: 'Đổi tên công ty', google_service_account: 'Cài tài khoản Google',
 };
+// Bieu tuong + mau theo nhom hanh dong (nhat ky de nhin)
+function actionIcon(a: string): [any, string] {
+  if (a.startsWith('send') || a === 'forward' || a === 'undo') return ['chatbubble-ellipses', colors.primary];
+  if (a.startsWith('calendar') || a.startsWith('irregular')) return ['calendar', '#0E9F6E'];
+  if (a.startsWith('user') || a === 'password_change' || a === 'login') return ['person', '#7C3AED'];
+  if (a.startsWith('zalo')) return ['logo-whatsapp', '#D97706'];
+  return ['settings', colors.textMuted];
+}
+const hhmm = (ts: number) => new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const fmt = (ts?: number | null) => (ts ? new Date(ts).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—');
+function dayLabel(ts: number) {
+  const d = new Date(ts); d.setHours(0, 0, 0, 0);
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((t.getTime() - d.getTime()) / 86400000);
+  if (diff === 0) return 'Hôm nay';
+  if (diff === 1) return 'Hôm qua';
+  return d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
+}
 
-// Quan ly: nhan vien, Zalo + file lich, nhat ky, cong ty (chu he thong)
-export function AdminScreen({ navigation }: any) {
+function HeaderAdd({ onPress }: { onPress: () => void }) {
+  return (
+    <TouchableOpacity onPress={onPress} hitSlop={10} style={{ paddingHorizontal: 8 }}>
+      <Ionicons name="add" size={28} color="#fff" />
+    </TouchableOpacity>
+  );
+}
+
+// Quan ly: moi muc (nhan vien / Zalo & lich / nhat ky / cong ty) la 1 man rieng, mo tu tab Ca nhan
+export function AdminScreen({ navigation, route }: any) {
   const { api, me, accounts } = useApp();
-  const [tab, setTab] = useState<Tab>('users');
+  const tab: AdminTab = route?.params?.tab || 'users';
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [calStatus, setCalStatus] = useState<Record<string, { link: string | null; last_error: string | null; last_sync: number | null }>>({});
   const [sa, setSa] = useState<{ configured: boolean; email: string | null } | null>(null);
   const [links, setLinks] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const isOwner = me?.role === 'owner';
   const accName = (id: string | null) => accounts.find((a) => a.id === id)?.display_name || id || '';
 
-  useLayoutEffect(() => { navigation.setOptions({ title: me?.company?.name ? `Quản lý · ${me.company.name}` : 'Quản lý' }); }, [navigation, me]);
+  const createCompany = useCallback(() => Alert.prompt('Công ty mới', 'Tên công ty', async (name) => {
+    if (!name?.trim() || !api) return;
+    try { await api.createCompany(name.trim()); setCompanies(await api.listCompanies()); } catch (e: any) { Alert.alert('Lỗi', e.message); }
+  }), [api]);
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      title: TITLE[tab],
+      headerRight: tab === 'users' ? () => <HeaderAdd onPress={() => navigation.navigate('UserEdit', {})} />
+        : tab === 'company' && isOwner ? () => <HeaderAdd onPress={createCompany} /> : undefined,
+    });
+  }, [navigation, tab, isOwner, createCompany]);
 
   const load = useCallback(async () => {
     if (!api) return;
@@ -39,7 +81,7 @@ export function AdminScreen({ navigation }: any) {
     try {
       if (tab === 'users') setUsers(await api.listUsers());
       if (tab === 'audit') setAudit(await api.audit({ limit: 200 }));
-      if (tab === 'company') setCompanies(await api.listCompanies());
+      if (tab === 'company' || (tab === 'zalo' && isOwner)) setCompanies(await api.listCompanies());
       if (tab === 'zalo') {
         setSa(await api.googleServiceAccount());
         const today = new Date().toISOString().slice(0, 10);
@@ -47,8 +89,8 @@ export function AdminScreen({ navigation }: any) {
         setCalStatus(Object.fromEntries(cal.accounts.map((a) => [a.id, a.calendar])));
         setLinks(Object.fromEntries(cal.accounts.map((a) => [a.id, a.calendar.link || ''])));
       }
-    } catch (e: any) { Alert.alert('Lỗi', e.message); } finally { setBusy(false); }
-  }, [api, tab]);
+    } catch (e: any) { Alert.alert('Lỗi', e.message); } finally { setBusy(false); setLoaded(true); }
+  }, [api, tab, isOwner]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const saveLink = async (accountId: string) => {
@@ -57,15 +99,10 @@ export function AdminScreen({ navigation }: any) {
     try {
       const r = await api.setCalendarLink(accountId, links[accountId]?.trim() || null);
       if (r.sync && !r.sync.ok) Alert.alert('Đã lưu link, nhưng chưa đọc được', r.sync.reason || '');
-      else Alert.alert('Đã gắn file lịch', 'App sẽ đồng bộ với file này mỗi phút.');
+      setEditing(null);
       await load();
     } catch (e: any) { Alert.alert('Không lưu được', e.message); } finally { setBusy(false); }
   };
-
-  const createCompany = () => Alert.prompt('Công ty mới', 'Tên công ty', async (name) => {
-    if (!name?.trim() || !api) return;
-    try { await api.createCompany(name.trim()); load(); } catch (e: any) { Alert.alert('Lỗi', e.message); }
-  });
   const renameCompany = (c: Company) => Alert.prompt('Đổi tên công ty', undefined, async (name) => {
     if (!name?.trim() || !api) return;
     try { await api.renameCompany(c.id, name.trim()); load(); } catch (e: any) { Alert.alert('Lỗi', e.message); }
@@ -75,108 +112,165 @@ export function AdminScreen({ navigation }: any) {
     ...companies.map((c) => ({ text: c.name, onPress: async () => { try { await api!.moveAccountToCompany(accountId, c.id); load(); } catch (e: any) { Alert.alert('Lỗi', e.message); } } })),
   ]);
 
+  // Nhan vien chia nhom: Admin / Nhan vien / Da khoa
+  const userGroups = useMemo(() => {
+    const g: [string, AdminUser[]][] = [
+      ['Admin', users.filter((u) => u.active && u.role !== 'staff')],
+      ['Nhân viên', users.filter((u) => u.active && u.role === 'staff')],
+      ['Đã khoá', users.filter((u) => !u.active)],
+    ];
+    return g.filter(([, l]) => l.length);
+  }, [users]);
+
+  // Nhat ky chia theo ngay
+  const auditDays = useMemo(() => {
+    const out: { label: string; items: AuditEntry[] }[] = [];
+    for (const e of audit) {
+      const label = dayLabel(e.ts);
+      if (out[out.length - 1]?.label !== label) out.push({ label, items: [] });
+      out[out.length - 1].items.push(e);
+    }
+    return out;
+  }, [audit]);
+
+  const refresh = <RefreshControl refreshing={busy && loaded} onRefresh={load} tintColor={colors.primary} />;
+  const firstLoad = busy && !loaded ? <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} /> : null;
+
   return (
-    <View style={styles.root}>
-      <View style={styles.seg}>
-        {([['users', 'Nhân viên'], ['zalo', 'Zalo & lịch'], ['audit', 'Nhật ký'], ...(isOwner ? [['company', 'Công ty']] : [])] as [Tab, string][]).map(([k, l]) => (
-          <TouchableOpacity key={k} style={[styles.segBtn, tab === k && styles.segOn]} onPress={() => setTab(k)}>
-            <Text style={[styles.segText, tab === k && styles.segTextOn]}>{l}</Text>
+    <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 60 }} refreshControl={refresh} keyboardShouldPersistTaps="handled">
+      {firstLoad}
+
+      {tab === 'users' ? (
+        <>
+          {userGroups.map(([title, list]) => (
+            <View key={title}>
+              <Text style={styles.section}>{title} · {list.length}</Text>
+              <View style={styles.group}>
+                {list.map((u, i) => (
+                  <TouchableOpacity key={u.id} style={[styles.row, i > 0 && styles.sepTop]} onPress={() => navigation.navigate('UserEdit', { user: u })}>
+                    <Avatar name={u.display_name || u.username} size={40} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.name, !u.active && styles.dim]} numberOfLines={1}>{u.display_name || u.username}</Text>
+                      <Text style={styles.sub} numberOfLines={1}>@{u.username}{u.role === 'owner' ? ' · Chủ hệ thống' : ''}</Text>
+                      {u.role === 'staff' ? (
+                        <View style={styles.tags}>
+                          {u.zalo.length ? u.zalo.map((z) => (
+                            <View key={z.account_id} style={[styles.tag, !z.can_send && styles.tagView]}>
+                              <Text style={[styles.tagText, !z.can_send && styles.tagViewText]} numberOfLines={1}>{accName(z.account_id)}{z.can_send ? '' : ' · xem'}</Text>
+                            </View>
+                          )) : <Text style={styles.subWarn}>Chưa giao Zalo</Text>}
+                          {u.can_report ? <View style={[styles.tag, styles.tagMoney]}><Text style={[styles.tagText, { color: '#0E9F6E' }]}>Tổng kết</Text></View> : null}
+                        </View>
+                      ) : null}
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ))}
+          {loaded && !users.length ? <EmptyState icon="people-outline" title="Chưa có tài khoản nào" sub="Bấm + ở góc trên để tạo tài khoản cho nhân viên." /> : null}
+        </>
+      ) : null}
+
+      {tab === 'zalo' ? (
+        <>
+          <TouchableOpacity style={styles.info} disabled={!sa?.email} onPress={async () => { await Clipboard.setStringAsync(sa!.email!); Alert.alert('Đã chép email'); }}>
+            <Ionicons name="information-circle" size={20} color={colors.primary} />
+            {sa?.configured ? (
+              <View style={{ flex: 1 }}>
+                <Text style={styles.infoText}>Chia sẻ file lịch (quyền <Text style={{ fontWeight: '700' }}>Người chỉnh sửa</Text>) cho email:</Text>
+                <Text style={styles.infoEmail} numberOfLines={1} ellipsizeMode="middle">{sa.email}</Text>
+                <Text style={styles.sub}>Chạm để chép email</Text>
+              </View>
+            ) : <Text style={styles.infoText}>Chưa cài tài khoản Google để đồng bộ lịch (xem HUONG-DAN-LICH-PHONG.md).</Text>}
           </TouchableOpacity>
-        ))}
-      </View>
-      {busy ? <ActivityIndicator style={{ marginTop: 10 }} color={colors.primary} /> : null}
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
-        {tab === 'users' ? (
-          <>
-            <TouchableOpacity style={styles.newBtn} onPress={() => navigation.navigate('UserEdit', {})}>
-              <Ionicons name="person-add-outline" size={20} color={colors.primary} /><Text style={styles.newText}>Tạo tài khoản nhân viên</Text>
-            </TouchableOpacity>
-            <View style={styles.group}>
-              {users.map((u) => (
-                <TouchableOpacity key={u.id} style={styles.row} onPress={() => navigation.navigate('UserEdit', { user: u })}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.name, !u.active && { color: colors.textLight, textDecorationLine: 'line-through' }]}>{u.display_name || u.username}</Text>
-                    <Text style={styles.sub}>@{u.username} · {ROLE[u.role]}{u.role === 'staff' ? ` · ${u.zalo.map((z) => `${accName(z.account_id)}${z.can_send ? '' : ' (xem)'}`).join(', ') || 'chưa giao Zalo'}` : ''}</Text>
-                  </View>
-                  {!u.active ? <Text style={styles.locked}>Đã khoá</Text> : null}
-                  <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
-                </TouchableOpacity>
-              ))}
-              {!users.length && !busy ? <Text style={styles.empty}>Chưa có tài khoản nào.</Text> : null}
-            </View>
-          </>
-        ) : null}
-
-        {tab === 'zalo' ? (
-          <>
-            <View style={styles.saBox}>
-              <Text style={styles.saTitle}>Tài khoản Google để đồng bộ lịch</Text>
-              {sa?.configured ? (
-                <Text style={styles.saText}>Chia sẻ mỗi file lịch cho email này với quyền <Text style={{ fontWeight: '700' }}>Người chỉnh sửa</Text>:{'\n'}<Text selectable style={styles.saEmail}>{sa.email}</Text></Text>
-              ) : (
-                <Text style={styles.saText}>Chưa cài. Chủ hệ thống cần cài file JSON "tài khoản dịch vụ" Google (xem hướng dẫn HUONG-DAN-LICH-PHONG.md).</Text>
-              )}
-            </View>
-            {accounts.map((a) => {
+          <Text style={styles.section}>File lịch của từng Zalo</Text>
+          <View style={styles.group}>
+            {accounts.map((a, i) => {
               const st = calStatus[a.id];
+              const open = editing === a.id;
+              const state = !st?.link ? { t: 'Chưa gắn file lịch', c: colors.textMuted, i: 'ellipse-outline' }
+                : st.last_error ? { t: st.last_error, c: colors.danger, i: 'alert-circle' }
+                : { t: `Đồng bộ ${fmt(st.last_sync)}`, c: '#0E9F6E', i: 'checkmark-circle' };
               return (
-                <View key={a.id} style={styles.zaloCard}>
-                  <View style={styles.zaloHead}>
-                    <Text style={styles.name}>{a.display_name || a.id}</Text>
-                    {isOwner ? <TouchableOpacity onPress={() => { if (!companies.length && api) api.listCompanies().then(setCompanies).then(() => moveZalo(a.id)); else moveZalo(a.id); }}><Text style={styles.link}>Đổi công ty</Text></TouchableOpacity> : null}
-                  </View>
-                  <Text style={styles.sub}>Link file "Check lịch" (Google Sheets)</Text>
-                  <TextInput style={styles.input} value={links[a.id] ?? ''} onChangeText={(t) => setLinks((o) => ({ ...o, [a.id]: t }))}
-                    placeholder="https://docs.google.com/spreadsheets/d/…" autoCapitalize="none" autoCorrect={false} />
-                  <View style={styles.zaloFoot}>
-                    <Text style={[styles.sub, { flex: 1 }, st?.last_error ? { color: colors.danger } : null]} numberOfLines={2}>
-                      {!st?.link ? 'Chưa gắn' : st.last_error ? `⚠ ${st.last_error}` : `Đồng bộ lúc ${fmt(st.last_sync)}`}
-                    </Text>
-                    <TouchableOpacity style={styles.smallBtn} onPress={() => saveLink(a.id)}><Text style={styles.smallBtnText}>Lưu</Text></TouchableOpacity>
-                  </View>
+                <View key={a.id} style={i > 0 ? styles.sepTop : undefined}>
+                  <TouchableOpacity style={styles.row} onPress={() => setEditing(open ? null : a.id)}>
+                    <Avatar uri={a.avatar} name={a.display_name || a.id} size={40} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.name} numberOfLines={1}>{a.display_name || a.id}</Text>
+                      <View style={styles.stateRow}>
+                        <Ionicons name={state.i as any} size={14} color={state.c} />
+                        <Text style={[styles.sub, { color: state.c, marginTop: 0, flex: 1 }]} numberOfLines={1}>{state.t}</Text>
+                      </View>
+                    </View>
+                    <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textLight} />
+                  </TouchableOpacity>
+                  {open ? (
+                    <View style={styles.editBox}>
+                      <Text style={styles.fLabel}>Link Google Sheets "Check lịch"</Text>
+                      <TextInput style={styles.input} value={links[a.id] ?? ''} onChangeText={(t) => setLinks((o) => ({ ...o, [a.id]: t }))}
+                        placeholder="https://docs.google.com/spreadsheets/d/…" autoCapitalize="none" autoCorrect={false} />
+                      <View style={styles.editFoot}>
+                        {isOwner ? <TouchableOpacity onPress={() => moveZalo(a.id)}><Text style={styles.link}>Chuyển sang công ty khác</Text></TouchableOpacity> : <View />}
+                        <TouchableOpacity style={styles.smallBtn} onPress={() => saveLink(a.id)}><Text style={styles.smallBtnText}>Lưu</Text></TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
-          </>
-        ) : null}
-
-        {tab === 'audit' ? (
-          <View style={styles.group}>
-            {audit.map((e) => (
-              <View key={e.id} style={styles.logRow}>
-                <Text style={styles.logTime}>{fmt(e.ts)}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.logMain}><Text style={{ fontWeight: '700' }}>{e.user_name || 'Hệ thống'}</Text> · {ACTION[e.action] || e.action}</Text>
-                  {e.target || e.account_id ? <Text style={styles.sub} numberOfLines={2}>{[e.account_id ? accName(e.account_id) : null, e.target].filter(Boolean).join(' · ')}</Text> : null}
-                </View>
-              </View>
-            ))}
-            {!audit.length && !busy ? <Text style={styles.empty}>Chưa có hoạt động.</Text> : null}
           </View>
-        ) : null}
+          {!accounts.length ? <EmptyState icon="chatbubbles-outline" title="Chưa có Zalo nào" sub="Thêm Zalo ở tab Cá nhân." /> : null}
+        </>
+      ) : null}
 
-        {tab === 'company' ? (
-          <>
-            <TouchableOpacity style={styles.newBtn} onPress={createCompany}>
-              <Ionicons name="business-outline" size={20} color={colors.primary} /><Text style={styles.newText}>Tạo công ty</Text>
-            </TouchableOpacity>
-            <View style={styles.group}>
-              {companies.map((c) => (
-                <TouchableOpacity key={c.id} style={styles.row} onPress={() => renameCompany(c)}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.name}>{c.name}</Text>
-                    <Text style={styles.sub}>{c.accounts.map((a) => a.display_name || a.id).join(', ') || 'Chưa có Zalo'} · {c.users} tài khoản</Text>
-                  </View>
-                  <Ionicons name="create-outline" size={18} color={colors.textLight} />
-                </TouchableOpacity>
-              ))}
+      {tab === 'audit' ? (
+        <>
+          {auditDays.map((d) => (
+            <View key={d.label}>
+              <Text style={styles.section}>{d.label}</Text>
+              <View style={styles.group}>
+                {d.items.map((e, i) => {
+                  const [icon, color] = actionIcon(e.action);
+                  return (
+                    <View key={e.id} style={[styles.logRow, i > 0 && styles.sepTop]}>
+                      <View style={[styles.logIcon, { backgroundColor: color + '1A' }]}><Ionicons name={icon} size={16} color={color} /></View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.logMain} numberOfLines={1}>{ACTION[e.action] || e.action}{e.target ? <Text style={styles.logTarget}>  {e.target}</Text> : null}</Text>
+                        <Text style={styles.sub} numberOfLines={1}>{[e.user_name || 'Hệ thống', e.account_id ? accName(e.account_id) : null].filter(Boolean).join(' · ')}</Text>
+                      </View>
+                      <Text style={styles.logTime}>{hhmm(e.ts)}</Text>
+                    </View>
+                  );
+                })}
+              </View>
             </View>
-            <Text style={styles.hint}>Tạo admin cho công ty mới: tab Nhân viên → Tạo tài khoản → chọn công ty, vai trò Admin.</Text>
-          </>
-        ) : null}
-      </ScrollView>
-    </View>
+          ))}
+          {loaded && !audit.length ? <EmptyState icon="time-outline" title="Chưa có hoạt động" sub="Mọi thao tác của admin và nhân viên sẽ hiện ở đây." /> : null}
+        </>
+      ) : null}
+
+      {tab === 'company' ? (
+        <>
+          <View style={[styles.group, { marginTop: 14 }]}>
+            {companies.map((c, i) => (
+              <TouchableOpacity key={c.id} style={[styles.row, i > 0 && styles.sepTop]} onPress={() => renameCompany(c)}>
+                <View style={styles.coIcon}><Ionicons name="business" size={20} color={colors.primary} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.name} numberOfLines={1}>{c.name}</Text>
+                  <Text style={styles.sub} numberOfLines={2}>{c.accounts.length} Zalo · {c.users} tài khoản{c.accounts.length ? `\n${c.accounts.map((a) => a.display_name || a.id).join(', ')}` : ''}</Text>
+                </View>
+                <Ionicons name="create-outline" size={18} color={colors.textLight} />
+              </TouchableOpacity>
+            ))}
+          </View>
+          {loaded && !companies.length ? <EmptyState icon="business-outline" title="Chưa có công ty" sub="Bấm + để tạo công ty." /> : null}
+          <Text style={styles.hint}>Tạo admin cho một công ty: Nhân viên → + → chọn công ty, vai trò Admin.</Text>
+        </>
+      ) : null}
+    </ScrollView>
   );
 }
 
@@ -291,34 +385,37 @@ export function UserEditScreen({ route, navigation }: any) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bgMuted },
-  seg: { flexDirection: 'row', backgroundColor: colors.bg, padding: 6, gap: 4 },
-  segBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 8 },
-  segOn: { backgroundColor: '#EAF2FF' },
-  segText: { fontSize: 13.5, color: colors.textMuted, fontWeight: '500' },
-  segTextOn: { color: colors.primary, fontWeight: '700' },
-  newBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.bg, margin: 12, marginBottom: 0, padding: 13, borderRadius: 12 },
-  newText: { color: colors.primary, fontSize: 16, fontWeight: '600' },
-  group: { backgroundColor: colors.bg, marginHorizontal: 12, marginTop: 10, borderRadius: 12, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator },
-  name: { fontSize: 16, color: colors.text },
+  section: { fontSize: 13, color: colors.textMuted, fontWeight: '600', marginHorizontal: 20, marginTop: 18, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.3 },
+  group: { backgroundColor: colors.bg, marginHorizontal: 12, borderRadius: 14, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
+  sepTop: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator },
+  name: { fontSize: 16, color: colors.text, fontWeight: '500' },
+  dim: { color: colors.textLight },
   sub: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
-  locked: { fontSize: 12, color: colors.danger, fontWeight: '600' },
-  empty: { padding: 16, color: colors.textMuted, textAlign: 'center' },
-  hint: { fontSize: 12.5, color: colors.textMuted, marginHorizontal: 4, marginTop: 6, lineHeight: 18 },
-  saBox: { backgroundColor: '#EAF2FF', margin: 12, marginBottom: 0, borderRadius: 12, padding: 12 },
-  saTitle: { fontSize: 14, fontWeight: '700', color: colors.text, marginBottom: 4 },
-  saText: { fontSize: 13.5, color: colors.text, lineHeight: 19 },
-  saEmail: { color: colors.primary, fontWeight: '600' },
-  zaloCard: { backgroundColor: colors.bg, marginHorizontal: 12, marginTop: 10, borderRadius: 12, padding: 12 },
-  zaloHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-  zaloFoot: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  subWarn: { fontSize: 12.5, color: '#B45309' },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  tag: { backgroundColor: colors.primarySoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, maxWidth: "100%", flexShrink: 1 },
+  tagText: { fontSize: 12, color: colors.primary, fontWeight: '600' },
+  tagView: { backgroundColor: '#FEF3C7' },
+  tagViewText: { color: '#B45309' },
+  tagMoney: { backgroundColor: '#DEF7EC' },
+  hint: { fontSize: 12.5, color: colors.textMuted, marginHorizontal: 20, marginTop: 10, lineHeight: 18 },
+  info: { flexDirection: 'row', gap: 10, backgroundColor: colors.primarySoft, marginHorizontal: 12, marginTop: 14, borderRadius: 14, padding: 12 },
+  infoText: { flex: 1, fontSize: 13.5, color: colors.text, lineHeight: 19 },
+  infoEmail: { color: colors.primary, fontWeight: "600", fontSize: 13.5, marginTop: 4 },
+  stateRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
+  editBox: { paddingHorizontal: 14, paddingBottom: 14, backgroundColor: colors.bg },
+  editFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 },
   link: { color: colors.primary, fontSize: 13.5 },
   input: { backgroundColor: colors.bgMuted, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: colors.text, marginTop: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  smallBtn: { backgroundColor: colors.primary, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 7 },
+  smallBtn: { backgroundColor: colors.primary, borderRadius: 16, paddingHorizontal: 18, paddingVertical: 8 },
   smallBtnText: { color: '#fff', fontWeight: '700' },
-  logRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator },
-  logTime: { width: 86, fontSize: 12, color: colors.textLight, marginTop: 2 },
-  logMain: { fontSize: 14, color: colors.text },
+  logRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  logIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  logTime: { fontSize: 12, color: colors.textLight },
+  logMain: { fontSize: 14.5, color: colors.text, fontWeight: '600' },
+  logTarget: { fontWeight: '400', color: colors.textMuted },
+  coIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   fLabel: { fontSize: 13, color: colors.textMuted, fontWeight: '600', marginTop: 16, marginBottom: 2 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   chip: { borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg, paddingHorizontal: 14, paddingVertical: 7 },

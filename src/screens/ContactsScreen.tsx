@@ -88,7 +88,7 @@ export function ContactsScreen({ navigation }: any) {
               </View>
             </TouchableHighlight>
           )}
-          ListEmptyComponent={<EmptyState icon={tab === 'friends' ? 'people-outline' : 'people-circle-outline'} title={`Chưa có ${tab === 'friends' ? 'bạn bè' : 'nhóm'}`} sub="Admin đồng bộ danh bạ ở tab Cá nhân → Dữ liệu." />}
+          ListEmptyComponent={<EmptyState icon={tab === 'friends' ? 'people-outline' : 'people-circle-outline'} title={`Chưa có ${tab === 'friends' ? 'bạn bè' : 'nhóm'}`} sub="Danh bạ tự cập nhật khi Zalo đăng nhập trên máy chủ." />}
           contentContainerStyle={sections.length === 0 && styles.grow}
         />
       )}
