@@ -36,13 +36,26 @@ function Row({ icon, color, label, value, onPress }: { icon: any; color?: string
 }
 
 export function ProfileScreen({ navigation }: any) {
-  const { accounts, activeAccount, activeAccountId, setActiveAccount, api, wsConnected, refreshAccounts } = useApp();
+  const { accounts, activeAccount, activeAccountId, setActiveAccount, api, wsConnected, refreshAccounts, me, isAdmin, logout } = useApp();
+  const ROLE: Record<string, string> = { owner: 'Chủ hệ thống', admin: 'Admin', staff: 'Nhân viên' };
+
+  const onChangePassword = () => {
+    Alert.prompt('Đổi mật khẩu', 'Mật khẩu hiện tại', (oldPw) => {
+      if (!oldPw) return;
+      Alert.prompt('Mật khẩu mới', 'Tối thiểu 8 ký tự. Đổi xong phải đăng nhập lại.', async (newPw) => {
+        if (!newPw || !api) return;
+        try { await api.changePassword(oldPw, newPw); Alert.alert('Đã đổi mật khẩu', 'Đăng nhập lại bằng mật khẩu mới.'); logout(); } catch (e: any) { Alert.alert('Không đổi được', e.message); }
+      }, 'secure-text');
+    }, 'secure-text');
+  };
+  const onLogout = () => Alert.alert('Đăng xuất?', undefined, [{ text: 'Huỷ', style: 'cancel' }, { text: 'Đăng xuất', style: 'destructive', onPress: () => logout() }]);
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [reconnecting, setReconnecting] = useState<string | null>(null);
 
   const onReconnect = useCallback(async (acc: Account) => {
     if (!api) return;
+    if (!isAdmin) { Alert.alert(acc.display_name || acc.id, 'Zalo này đang mất kết nối. Báo admin đăng nhập lại.'); return; }
     setReconnecting(acc.id);
     try {
       await api.reconnectAccount(acc.id);
@@ -59,7 +72,7 @@ export function ProfileScreen({ navigation }: any) {
         ]
       );
     } finally { setReconnecting(null); }
-  }, [api, refreshAccounts, navigation]);
+  }, [api, refreshAccounts, navigation, isAdmin]);
 
   const onSync = useCallback(async () => {
     if (!api || !activeAccount) return;
@@ -138,6 +151,7 @@ export function ProfileScreen({ navigation }: any) {
   }, [api, activeAccount, phoneSync, watchSync]);
 
   const onRemove = (acc: Account) => {
+    if (!isAdmin) return;
     Alert.alert(acc.display_name || acc.id, 'Chọn thao tác', [
       { text: 'Hủy', style: 'cancel' },
       { text: 'Đăng xuất', onPress: async () => { await api?.removeAccount(acc.id, false); refreshAccounts(); } },
@@ -156,6 +170,19 @@ export function ProfileScreen({ navigation }: any) {
         </View>
         <View style={[styles.wsDot, { backgroundColor: wsConnected ? colors.online : colors.danger }]} />
       </View>
+
+      {/* Nguoi dang dung app */}
+      {me ? (
+        <>
+          <Text style={styles.groupTitle}>Tài khoản của bạn</Text>
+          <View style={styles.group}>
+            <Row icon="person-circle-outline" label={me.display_name} value={`${ROLE[me.role]}${me.company ? ` · ${me.company.name}` : ''}`} />
+            {isAdmin ? <Row icon="shield-checkmark-outline" label="Quản lý nhân viên, Zalo & lịch" onPress={() => navigation.navigate('Admin')} /> : null}
+            {me.role !== 'owner' || me.id !== 'system' ? <Row icon="key-outline" label="Đổi mật khẩu" onPress={onChangePassword} /> : null}
+            <Row icon="log-out-outline" color={colors.danger} label="Đăng xuất" onPress={onLogout} />
+          </View>
+        </>
+      ) : null}
 
       {/* Danh sach tai khoan (da tai khoan) */}
       <Text style={styles.groupTitle}>Tài khoản Zalo ({accounts.length})</Text>
@@ -178,13 +205,16 @@ export function ProfileScreen({ navigation }: any) {
             )}
           </TouchableOpacity>
         ))}
-        <TouchableOpacity style={styles.accRow} onPress={() => navigation.navigate('AddAccount')}>
-          <View style={styles.addIcon}><Ionicons name="add" size={24} color={colors.primary} /></View>
-          <Text style={[styles.accName, { color: colors.primary }]}>Thêm tài khoản Zalo</Text>
-        </TouchableOpacity>
+        {isAdmin ? (
+          <TouchableOpacity style={styles.accRow} onPress={() => navigation.navigate('AddAccount')}>
+            <View style={styles.addIcon}><Ionicons name="add" size={24} color={colors.primary} /></View>
+            <Text style={[styles.accName, { color: colors.primary }]}>Thêm tài khoản Zalo</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
-      {/* Cai dat */}
+      {/* Cai dat (chi admin: dong bo / keo lich su / dong bo dien thoai) */}
+      {isAdmin ? (<>
       <Text style={styles.groupTitle}>Dữ liệu</Text>
       <View style={styles.group}>
         <Row icon="sync-outline" label={busy ? 'Đang đồng bộ...' : 'Đồng bộ danh bạ + tin nhắn'} onPress={busy ? undefined : onSync} />
@@ -202,10 +232,11 @@ export function ProfileScreen({ navigation }: any) {
           </View>
         ) : null}
       </View>
+      </>) : null}
 
       <Text style={styles.groupTitle}>Hệ thống</Text>
       <View style={styles.group}>
-        <Row icon="server-outline" label="Đổi địa chỉ backend" value={wsConnected ? 'Đã kết nối' : 'Mất kết nối'} onPress={() => navigation.navigate('Setup')} />
+        <Row icon="server-outline" label="Đổi máy chủ / tài khoản" value={wsConnected ? 'Đã kết nối' : 'Mất kết nối'} onPress={() => navigation.navigate('Setup')} />
       </View>
 
       <Text style={styles.note}>⚠️ Cuộc gọi audio/video thật không khả dụng (giới hạn Zalo). Muốn lấy tin cũ trước khi chạy app, dùng "Đồng bộ từ điện thoại".</Text>

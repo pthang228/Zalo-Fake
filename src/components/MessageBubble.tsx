@@ -159,7 +159,8 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
     ? <ReactionPill reactions={message.reactions!} self={self} />
     : showHeart && onHeart && !recalled && media.kind !== 'sticker' ? <HeartButton self={self} onPress={() => onHeart(message)} /> : null;
   const bubbleStyle = [styles.bubble, self ? styles.bubbleSelf : styles.bubbleOther];
-  const time = showTime ? <Text style={styles.time}>{timeLabel(message.ts)}</Text> : null;
+  // Tin do nhan vien gui qua ZaloFake: hien ten nguoi gui (chi nguoi trong cong ty thay)
+  const time = showTime ? <Text style={styles.time}>{timeLabel(message.ts)}{self && message.sent_by_name ? ` · ${message.sent_by_name}` : ''}</Text> : null;
 
   const renderInner = () => {
     if (recalled) {

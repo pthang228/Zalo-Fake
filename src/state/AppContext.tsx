@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState,
 import { AppState as RNAppState } from 'react-native';
 import { ApiClient } from '../api/client';
 import { WsManager } from '../api/ws';
-import { Account, Call, Settings, WsEvent } from '../types';
+import { Account, Call, Me, Settings, WsEvent } from '../types';
 import * as storage from './storage';
 import { notifyCall, notifyMessage, setupNotifications } from '../notify';
 import { DEFAULT_BACKEND_URL, DEFAULT_API_TOKEN } from '../appConfig';
@@ -18,6 +18,13 @@ interface AppState {
   activeAccount: Account | null;
   incomingCall: Call | null;
   unreadTotal: number;
+  me: Me | null;                  // nguoi dang dung app (chu he thong / admin / nhan vien)
+  needsLogin: boolean;            // token het han / bi khoa -> hien man dang nhap
+  isAdmin: boolean;
+  canSend: (accountId?: string | null) => boolean;
+  loginWithPassword: (baseUrl: string, username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refreshMe: () => Promise<void>;
 
   configure: (settings: Settings) => Promise<void>;
   disconnect: () => Promise<void>;
@@ -46,6 +53,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [incomingCall, setIncomingCall] = useState<Call | null>(null);
   const [unreadTotal, setUnreadTotal] = useState(0);
+  const [me, setMe] = useState<Me | null>(null);
+  const [needsLogin, setNeedsLogin] = useState(false);
 
   const apiRef = useRef<ApiClient | null>(null);
   const wsRef = useRef<WsManager | null>(null);
@@ -78,6 +87,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const subscribe = useCallback((fn: (ev: WsEvent) => void) => {
     listenersRef.current.add(fn);
     return () => listenersRef.current.delete(fn);
+  }, []);
+
+  // Ai dang dung app: token sai / bi khoa / doi mat khau -> ve man dang nhap
+  const refreshMe = useCallback(async () => {
+    if (!apiRef.current) return;
+    try {
+      setMe(await apiRef.current.me());
+      setNeedsLogin(false);
+    } catch (e: any) {
+      if (/unauthorized|401/i.test(String(e?.message))) { setMe(null); setNeedsLogin(true); }
+    }
   }, []);
 
   const refreshAccounts = useCallback(async () => {
@@ -142,7 +162,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setApi(client);
     connectWs(s);
     refreshAccounts();
-  }, [connectWs, refreshAccounts]);
+    refreshMe();
+  }, [connectWs, refreshAccounts, refreshMe]);
 
   // Chon lai Wi-Fi / tunnel (chay nen, khong chan app). Doi dia chi thi ket noi lai.
   const reResolve = useCallback(async () => {
@@ -166,7 +187,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setApi(client);
     connectWs(s);
     await refreshAccounts();
-  }, [connectWs, refreshAccounts]);
+    await refreshMe();
+  }, [connectWs, refreshAccounts, refreshMe]);
+
+  // Dang nhap bang ten + mat khau (nhan vien / admin) -> luu token phien
+  const loginWithPassword = useCallback(async (baseUrl: string, username: string, password: string) => {
+    const r = await new ApiClient(baseUrl, '').login(username.trim(), password, 'ZaloFake iPhone');
+    await configure({ ...(settingsRef.current || { baseUrl }), baseUrl, token: r.token } as Settings);
+    setMe(r.me);
+    setNeedsLogin(false);
+  }, [configure]);
+
+  const logout = useCallback(async () => {
+    try { await apiRef.current?.logout(); } catch { /* */ }
+    const cur = settingsRef.current;
+    if (cur) { const s = { ...cur, token: '' }; settingsRef.current = s; setSettings(s); await storage.saveSettings(s); }
+    wsRef.current?.close();
+    setMe(null); setAccounts([]); setNeedsLogin(true);
+  }, []);
 
   // Ngat: xoa setting da luu roi ket noi lai bang mac dinh (khong ve man Setup nua)
   const disconnect = useCallback(async () => {
@@ -208,6 +246,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         connectWs(s);
         // Khong cho backend tra loi moi vao app: backend chet thi fetch treo ~1 phut
         refreshAccounts();
+        if (!s.token) setNeedsLogin(true); else refreshMe();
       } catch { /* */ }
       if (!cancelled) setReady(true);
       reResolve(); // chay nen: o nha -> Wi-Fi, ra ngoai -> tunnel
@@ -233,8 +272,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshUnread();
   }, [activeAccountId, refreshUnread]);
 
+  const isAdmin = me?.role === 'owner' || me?.role === 'admin';
+  const canSend = useCallback((accountId?: string | null) => {
+    if (!me || me.role !== 'staff') return true;
+    return !!accountId && me.accounts.some((a) => a.id === accountId && a.can_send);
+  }, [me]);
+
   const value: AppState = {
     ready, settings, api, wsConnected, accounts, activeAccountId, activeAccount, incomingCall, unreadTotal,
+    me, needsLogin, isAdmin, canSend, loginWithPassword, logout, refreshMe,
     configure, disconnect, refreshAccounts, setActiveAccount, dismissIncomingCall, subscribe, refreshUnread,
     isMuted, toggleMute,
   };

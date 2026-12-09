@@ -1,4 +1,4 @@
-import { Account, BookingReport, Call, Contact, Message, PhoneSyncStatus, Shortcut, Thread } from '../types';
+import { Account, AdminUser, AuditEntry, BookingReport, CalendarResp, CalendarStatus, Call, Company, Contact, IrregularShift, Me, Message, PhoneSyncStatus, Shortcut, Thread } from '../types';
 
 // REST client goi backend ZaloFake. Tao voi baseUrl + token.
 export class ApiClient {
@@ -200,6 +200,76 @@ export class ApiClient {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  }
+
+  // --- dang nhap nhan vien / admin ---
+  login(username: string, password: string, device?: string) {
+    return this.req<{ token: string; me: Me }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password, device }) });
+  }
+  me() {
+    return this.req<{ me: Me }>('/auth/me').then((r) => r.me);
+  }
+  logout() {
+    return this.req<{ ok: boolean }>('/auth/logout', { method: 'POST' });
+  }
+  changePassword(oldPassword: string, newPassword: string) {
+    return this.req<{ ok: boolean }>('/auth/password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) });
+  }
+
+  // --- quan ly (admin) ---
+  listUsers() {
+    return this.req<{ users: AdminUser[] }>('/admin/users').then((r) => r.users);
+  }
+  createUser(u: { username: string; password: string; display_name?: string; role?: 'admin' | 'staff'; can_report?: boolean; company_id?: string; zalo?: { account_id: string; can_send: boolean }[] }) {
+    return this.req<{ user: AdminUser }>('/admin/users', { method: 'POST', body: JSON.stringify(u) }).then((r) => r.user);
+  }
+  updateUser(id: string, patch: { display_name?: string; role?: 'admin' | 'staff'; active?: boolean; can_report?: boolean; password?: string; zalo?: { account_id: string; can_send: boolean }[] }) {
+    return this.req<{ user: AdminUser }>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((r) => r.user);
+  }
+  audit(params: { before?: number; userId?: string; accountId?: string; limit?: number } = {}) {
+    const q = Object.entries(params).filter(([, v]) => v != null).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
+    return this.req<{ entries: AuditEntry[] }>(`/admin/audit${q ? `?${q}` : ''}`).then((r) => r.entries);
+  }
+  listCompanies() {
+    return this.req<{ companies: Company[] }>('/admin/companies').then((r) => r.companies);
+  }
+  createCompany(name: string) {
+    return this.req<{ company: Company }>('/admin/companies', { method: 'POST', body: JSON.stringify({ name }) }).then((r) => r.company);
+  }
+  renameCompany(id: string, name: string) {
+    return this.req<{ ok: boolean }>(`/admin/companies/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+  }
+  moveAccountToCompany(accountId: string, companyId: string) {
+    return this.req<{ ok: boolean }>(`/admin/accounts/${accountId}/company`, { method: 'POST', body: JSON.stringify({ companyId }) });
+  }
+  googleServiceAccount() {
+    return this.req<{ configured: boolean; email: string | null }>('/admin/google-service-account');
+  }
+  setGoogleServiceAccount(json: string) {
+    return this.req<{ configured: boolean; email: string | null }>('/admin/google-service-account', { method: 'POST', body: JSON.stringify({ json }) });
+  }
+
+  // --- lich phong + ca bat quy tac ---
+  calendar(from: string, to: string) {
+    return this.req<CalendarResp>(`/calendar?from=${from}&to=${to}`);
+  }
+  setCalendarCell(accountId: string, cell: { date: string; room: string; slot: number; status: string }) {
+    return this.req<{ ok: boolean; from: string; to: string }>(`/calendar/${accountId}/cell`, { method: 'POST', body: JSON.stringify(cell) });
+  }
+  syncCalendar(accountId: string) {
+    return this.req<{ ok: boolean; reason?: string; changed?: number }>(`/calendar/${accountId}/sync`, { method: 'POST' });
+  }
+  setCalendarLink(accountId: string, link: string | null) {
+    return this.req<{ calendar: CalendarStatus; sync: { ok: boolean; reason?: string } | null }>(`/calendar/${accountId}/config`, { method: 'PUT', body: JSON.stringify({ link }) });
+  }
+  createIrregular(s: Partial<IrregularShift> & { account_id: string; date: string; room: string; start: string; end: string }) {
+    return this.req<{ shift: IrregularShift }>('/irregular', { method: 'POST', body: JSON.stringify(s) }).then((r) => r.shift);
+  }
+  updateIrregular(id: string, patch: Partial<IrregularShift>) {
+    return this.req<{ shift: IrregularShift }>(`/irregular/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((r) => r.shift);
+  }
+  cancelIrregular(id: string) {
+    return this.req<{ ok: boolean }>(`/irregular/${id}`, { method: 'DELETE' });
   }
 
   // --- phim tat gui nhanh ---

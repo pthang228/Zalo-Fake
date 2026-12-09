@@ -271,6 +271,21 @@ export function ReportScreen({ navigation }: any) {
         </View>
       )}
 
+      {/* Ca bat quy tac (nhan vien ghi trong tab Lich) */}
+      {!!report?.irregular?.totals.count && (
+        <View style={styles.section}>
+          <Text style={styles.irrTitle}>Ca bất quy tắc ({report.irregular.totals.count})</Text>
+          <Text style={styles.counts}>
+            Tổng {money(report.irregular.totals.revenue)} · Đã trả đủ {money(report.irregular.totals.paid)} · Đã cọc {money(report.irregular.totals.deposit)} · Còn thu {money(report.irregular.totals.unpaid)}
+          </Text>
+          {report.irregular.items.map((s) => (
+            <Text key={s.id} style={styles.irrRow}>
+              {s.date.slice(8, 10)}/{s.date.slice(5, 7)} {s.start}–{s.end} · P{s.room}{s.customer ? ` · ${s.customer}` : ''} · {s.price != null ? money(s.price) : 'chưa có giá'} · {s.pay_label}
+            </Text>
+          ))}
+        </View>
+      )}
+
       {!!report?.warnings.length && (
         <View style={styles.warnBox}>
           {report.warnings.map((w, i) => <Text key={i} style={styles.warnText}>⚠ {w}</Text>)}
@@ -364,6 +379,8 @@ export function ReportScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
+  irrTitle: { fontSize: 15, fontWeight: '700', color: colors.text, marginBottom: 4 },
+  irrRow: { fontSize: 13.5, color: colors.text, marginTop: 5 },
   container: { flex: 1, backgroundColor: colors.bgMuted },
   section: { backgroundColor: colors.bg, padding: 12, marginBottom: 8 },
   label: { fontSize: 13, color: colors.textMuted, fontWeight: '600', marginBottom: 6, marginTop: 4 },

@@ -19,7 +19,8 @@ import { ShortcutsScreen, ShortcutEditScreen } from './src/screens/ShortcutsScre
 import { ThreadInfoScreen } from './src/screens/ThreadInfoScreen';
 import { SearchScreen } from './src/screens/SearchScreen';
 import { ReportScreen } from './src/screens/ReportScreen';
-import { makePlaceholder } from './src/screens/PlaceholderScreen';
+import { CalendarScreen } from './src/screens/CalendarScreen';
+import { AdminScreen, UserEditScreen } from './src/screens/AdminScreen';
 import { IncomingCallModal } from './src/components/IncomingCallModal';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { colors } from './src/theme';
@@ -27,18 +28,16 @@ import { colors } from './src/theme';
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-const TimelineScreen = makePlaceholder('Nhật ký', 'time');
-
 const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap]> = {
   Messages: ['chatbubble-ellipses', 'chatbubble-ellipses-outline'],
   Contacts: ['people', 'people-outline'],
   Report: ['receipt', 'receipt-outline'],
-  Timeline: ['time', 'time-outline'],
+  Calendar: ['calendar', 'calendar-outline'],
   Profile: ['person', 'person-outline'],
 };
 
 function MainTabs() {
-  const { unreadTotal } = useApp();
+  const { unreadTotal, me } = useApp();
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -59,23 +58,34 @@ function MainTabs() {
         options={{ tabBarLabel: 'Tin nhắn', tabBarBadge: unreadTotal > 0 ? (unreadTotal > 99 ? '99+' : unreadTotal) : undefined }}
       />
       <Tab.Screen name="Contacts" component={ContactsScreen} options={{ tabBarLabel: 'Danh bạ' }} />
-      <Tab.Screen name="Report" component={ReportScreen} options={{ tabBarLabel: 'Tổng kết' }} />
-      <Tab.Screen name="Timeline" component={TimelineScreen} options={{ tabBarLabel: 'Nhật ký' }} />
+      <Tab.Screen name="Calendar" component={CalendarScreen} options={{ tabBarLabel: 'Lịch' }} />
+      {!me || me.can_report ? <Tab.Screen name="Report" component={ReportScreen} options={{ tabBarLabel: 'Tổng kết' }} /> : null}
       <Tab.Screen name="Profile" component={ProfileScreen} options={{ tabBarLabel: 'Cá nhân' }} />
     </Tab.Navigator>
   );
 }
 
 function RootNavigator() {
-  const { ready, incomingCall, dismissIncomingCall } = useApp();
+  const { ready, incomingCall, dismissIncomingCall, needsLogin } = useApp();
 
   if (!ready) {
     return (
       <View style={styles.splash}>
         <Text style={styles.logo}>ZaloFake</Text>
         <ActivityIndicator color={colors.primary} style={{ marginTop: 16 }} />
-        <Text style={styles.build}>build 19 · tu tim lai IP Wi-Fi</Text>
+        <Text style={styles.build}>build 20 · quan ly cong ty, lich phong</Text>
       </View>
+    );
+  }
+
+  // Chua dang nhap / token het han / bi khoa -> chi man dang nhap
+  if (needsLogin) {
+    return (
+      <NavigationContainer>
+        <Stack.Navigator>
+          <Stack.Screen name="Login" component={SetupScreen} options={{ headerShown: false }} />
+        </Stack.Navigator>
+      </NavigationContainer>
     );
   }
 
@@ -121,10 +131,20 @@ function RootNavigator() {
             }}
           />
           <Stack.Screen
+            name="Admin"
+            component={AdminScreen}
+            options={{ title: 'Quản lý', headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+          />
+          <Stack.Screen
+            name="UserEdit"
+            component={UserEditScreen}
+            options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+          />
+          <Stack.Screen
             name="Setup"
             component={SetupScreen}
             options={{
-              title: 'Địa chỉ backend',
+              title: 'Đăng nhập / máy chủ',
               presentation: 'modal',
               headerShown: true,
               headerStyle: { backgroundColor: colors.primary },

@@ -3,50 +3,45 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, S
 import { useApp } from '../state/AppContext';
 import { ApiClient } from '../api/client';
 import { colors } from '../theme';
-import { DEFAULT_BACKEND_URL, DEFAULT_API_TOKEN } from '../appConfig';
+import { DEFAULT_BACKEND_URL } from '../appConfig';
 
+// Dang nhap: nhan vien / admin bang ten + mat khau; chu he thong bang ma quan tri (API_TOKEN).
 export function SetupScreen({ navigation }: any) {
-  const { configure, settings } = useApp();
+  const { configure, loginWithPassword, settings, needsLogin } = useApp();
+  const [mode, setMode] = useState<'user' | 'token'>('user');
   const [baseUrl, setBaseUrl] = useState(settings?.baseUrl || DEFAULT_BACKEND_URL);
-  const [token, setToken] = useState(settings?.token || DEFAULT_API_TOKEN);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
-  const [showToken, setShowToken] = useState(false);
+  const [show, setShow] = useState(false);
 
-  const onConnect = async () => {
-    const url = baseUrl.trim();
-    const tk = token.trim();
-    if (!url) return Alert.alert('Thieu dia chi', 'Nhap dia chi backend');
+  const checkServer = async (url: string) => {
+    try { await new ApiClient(url, '').health(); return true; } catch (e: any) {
+      Alert.alert('Không kết nối được máy chủ', `Lỗi: ${e.message}\n\n• Kiểm tra địa chỉ: ${url}\n• Máy chủ (điện thoại Android) có đang chạy không?\n• Ở nhà thì dùng địa chỉ Wi‑Fi, ở ngoài dùng địa chỉ https://…trycloudflare.com`);
+      return false;
+    }
+  };
+
+  const onSubmit = async () => {
+    const url = baseUrl.trim().replace(/\/$/, '');
+    if (!url) return Alert.alert('Thiếu địa chỉ', 'Nhập địa chỉ máy chủ');
     setBusy(true);
-    const client = new ApiClient(url, tk);
-
-    // Buoc 1: kiem tra KET NOI MANG (health khong can token)
     try {
-      await client.health();
+      if (!(await checkServer(url))) return;
+      if (mode === 'user') {
+        if (!username.trim() || !password) return Alert.alert('Thiếu thông tin', 'Nhập tên đăng nhập và mật khẩu');
+        await loginWithPassword(url, username, password);
+      } else {
+        const tk = token.trim();
+        try { await new ApiClient(url, tk).me(); } catch (e: any) {
+          return Alert.alert('Sai mã quản trị', /unauthorized|401/i.test(e.message) ? 'Mã không đúng. Đây là API_TOKEN trong file backend/.env.' : e.message);
+        }
+        await configure({ ...(settings || { baseUrl: url, token: tk }), baseUrl: url, token: tk });
+      }
+      if (navigation?.canGoBack?.()) navigation.goBack();
     } catch (e: any) {
-      setBusy(false);
-      return Alert.alert(
-        'Khong ket noi duoc backend',
-        `Loi: ${e.message}\n\n• Kiem tra dia chi: ${url}\n• Backend da chay chua?\n• Dien thoai cung WiFi?\n• Neu trinh duyet mo duoc ma app khong: co the do Windows Firewall.`
-      );
-    }
-
-    // Buoc 2: kiem tra TOKEN (goi endpoint co auth)
-    try {
-      await client.listAccounts();
-    } catch (e: any) {
-      setBusy(false);
-      const msg = /unauthorized|401/i.test(e.message)
-        ? 'API Token khong dung. Nhap dung API_TOKEN trong file backend/.env.'
-        : e.message;
-      return Alert.alert('Sai API Token', msg);
-    }
-
-    // OK
-    try {
-      await configure({ baseUrl: url, token: tk });
-      navigation?.goBack?.();
-    } catch (e: any) {
-      Alert.alert('Loi', e.message);
+      Alert.alert('Không đăng nhập được', e.message);
     } finally {
       setBusy(false);
     }
@@ -54,41 +49,43 @@ export function SetupScreen({ navigation }: any) {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.container}>
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.logo}><Text style={styles.logoText}>Zalo<Text style={{ color: colors.text }}>Fake</Text></Text></View>
-        <Text style={styles.subtitle}>Ket noi toi backend engine cua ban</Text>
+        <Text style={styles.subtitle}>{needsLogin ? 'Đăng nhập để tiếp tục' : 'Đổi tài khoản / máy chủ'}</Text>
 
-        <Text style={styles.label}>Dia chi backend</Text>
-        <TextInput
-          style={styles.input}
-          value={baseUrl}
-          onChangeText={setBaseUrl}
-          placeholder="http://192.168.1.10:8080"
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-        />
-        <Text style={styles.hint}>Dia chi may chay backend trong mang LAN (khong dung localhost tren dien thoai).</Text>
-
-        <View style={styles.labelRow}>
-          <Text style={styles.label}>API Token</Text>
-          <TouchableOpacity onPress={() => setShowToken((s) => !s)}>
-            <Text style={styles.toggle}>{showToken ? 'An' : 'Hien'}</Text>
-          </TouchableOpacity>
+        <View style={styles.seg}>
+          {([['user', 'Nhân viên / Admin'], ['token', 'Mã quản trị']] as const).map(([k, label]) => (
+            <TouchableOpacity key={k} style={[styles.segBtn, mode === k && styles.segOn]} onPress={() => setMode(k)}>
+              <Text style={[styles.segText, mode === k && styles.segTextOn]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
-        <TextInput
-          style={styles.input}
-          value={token}
-          onChangeText={setToken}
-          placeholder="API_TOKEN trong file .env"
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry={!showToken}
-        />
 
-        <TouchableOpacity style={[styles.button, busy && styles.buttonDisabled]} onPress={onConnect} disabled={busy}>
-          {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Ket noi</Text>}
+        <Text style={styles.label}>Địa chỉ máy chủ</Text>
+        <TextInput style={styles.input} value={baseUrl} onChangeText={setBaseUrl} placeholder="http://192.168.1.85:8080"
+          autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+        <Text style={styles.hint}>Ở nhà: địa chỉ Wi‑Fi của máy chủ. Ở ngoài: https://…trycloudflare.com. App tự đổi khi đổi mạng.</Text>
+
+        {mode === 'user' ? (
+          <>
+            <Text style={styles.label}>Tên đăng nhập</Text>
+            <TextInput style={styles.input} value={username} onChangeText={setUsername} placeholder="vd. lan" autoCapitalize="none" autoCorrect={false} textContentType="username" />
+            <Text style={styles.label}>Mật khẩu</Text>
+            <TextInput style={styles.input} value={password} onChangeText={setPassword} placeholder="Mật khẩu admin cấp" autoCapitalize="none"
+              autoCorrect={false} secureTextEntry={!show} textContentType="password" onSubmitEditing={onSubmit} />
+          </>
+        ) : (
+          <>
+            <Text style={styles.label}>Mã quản trị (API_TOKEN)</Text>
+            <TextInput style={styles.input} value={token} onChangeText={setToken} placeholder="Chỉ chủ hệ thống" autoCapitalize="none" autoCorrect={false} secureTextEntry={!show} />
+          </>
+        )}
+        <TouchableOpacity onPress={() => setShow((s) => !s)}><Text style={styles.toggle}>{show ? 'Ẩn' : 'Hiện'} {mode === 'user' ? 'mật khẩu' : 'mã'}</Text></TouchableOpacity>
+
+        <TouchableOpacity style={[styles.button, busy && styles.buttonDisabled]} onPress={onSubmit} disabled={busy}>
+          {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Đăng nhập</Text>}
         </TouchableOpacity>
+        {mode === 'user' ? <Text style={styles.foot}>Chưa có tài khoản? Nhờ admin công ty tạo cho bạn.</Text> : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -96,16 +93,21 @@ export function SetupScreen({ navigation }: any) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
-  container: { padding: 24, paddingTop: 80 },
+  container: { padding: 24, paddingTop: 70 },
   logo: { alignItems: 'center', marginBottom: 8 },
   logoText: { fontSize: 40, fontWeight: '800', color: colors.primary },
-  subtitle: { textAlign: 'center', color: colors.textMuted, marginBottom: 32 },
+  subtitle: { textAlign: 'center', color: colors.textMuted, marginBottom: 24 },
+  seg: { flexDirection: 'row', backgroundColor: colors.bgMuted, borderRadius: 10, padding: 3 },
+  segBtn: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 8 },
+  segOn: { backgroundColor: colors.bg, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  segText: { fontSize: 14, color: colors.textMuted, fontWeight: '500' },
+  segTextOn: { color: colors.text, fontWeight: '700' },
   label: { fontSize: 14, fontWeight: '600', color: colors.text, marginBottom: 6, marginTop: 16 },
-  labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  toggle: { color: colors.primary, fontSize: 13, fontWeight: '600', marginBottom: 6 },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, backgroundColor: colors.bgMuted },
+  toggle: { color: colors.primary, fontSize: 13, fontWeight: '600', marginTop: 8, textAlign: 'right' },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, backgroundColor: colors.bgMuted, color: colors.text },
   hint: { fontSize: 12, color: colors.textMuted, marginTop: 6 },
-  button: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 15, alignItems: 'center', marginTop: 32 },
+  button: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 15, alignItems: 'center', marginTop: 28 },
   buttonDisabled: { opacity: 0.6 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  foot: { textAlign: 'center', color: colors.textMuted, fontSize: 13, marginTop: 16 },
 });

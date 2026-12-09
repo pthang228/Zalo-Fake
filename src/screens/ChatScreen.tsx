@@ -40,7 +40,7 @@ type RenderItem =
 
 export function ChatScreen({ route, navigation }: any) {
   const { threadId, threadType, name, avatar } = route.params;
-  const { api, activeAccount, subscribe } = useApp();
+  const { api, activeAccount, subscribe, canSend, isAdmin } = useApp();
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState('');
@@ -457,6 +457,12 @@ export function ChatScreen({ route, navigation }: any) {
         ) : null}
 
         {recording ? <Text style={styles.recordingHint}>● Đang ghi âm... chạm ⏹ để gửi</Text> : null}
+        {!canSend(activeAccount?.id) ? (
+          <View style={[styles.readOnlyBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+            <Ionicons name="eye-outline" size={18} color={colors.textMuted} />
+            <Text style={styles.readOnlyText}>Bạn chỉ được xem Zalo này, không được gửi tin</Text>
+          </View>
+        ) : (
         <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
           <TouchableOpacity style={styles.inputIcon} onPress={() => setShowStickers(true)}>
             <Ionicons name="happy-outline" size={26} color={colors.textMuted} />
@@ -485,6 +491,7 @@ export function ChatScreen({ route, navigation }: any) {
             </>
           )}
         </View>
+        )}
       </KeyboardAvoidingView>
 
       {toast ? (
@@ -500,7 +507,7 @@ export function ChatScreen({ route, navigation }: any) {
         onForward={() => doForward(true)}
         onForwardOne={() => doForward(false)}
         onSaveCloud={isCloudThread ? undefined : doSaveCloud}
-        onAddShortcut={doAddShortcut}
+        onAddShortcut={isAdmin ? doAddShortcut : undefined}
         onUndo={doUndo}
       />
 
@@ -508,7 +515,7 @@ export function ChatScreen({ route, navigation }: any) {
         visible={showShortcuts}
         onClose={() => setShowShortcuts(false)}
         onSend={sendShortcut}
-        onManage={() => navigation.navigate('Shortcuts')}
+        onManage={() => (isAdmin ? navigation.navigate('Shortcuts') : Alert.alert('Phím tắt', 'Chỉ admin được thêm / sửa phím tắt.'))}
       />
       <ShortcutPicker visible={!!pickFor} count={pickFor?.length ?? 0} onClose={() => setPickFor(null)} onPick={addToShortcut} />
 
@@ -519,6 +526,8 @@ export function ChatScreen({ route, navigation }: any) {
 }
 
 const styles = StyleSheet.create({
+  readOnlyBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 12, backgroundColor: colors.bg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  readOnlyText: { fontSize: 14, color: colors.textMuted },
   toastWrap: { position: 'absolute', left: 0, right: 0, top: '45%', alignItems: 'center' },
   toast: { backgroundColor: 'rgba(0,0,0,0.78)', color: '#fff', fontSize: 14, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, overflow: 'hidden' },
   root: { flex: 1, backgroundColor: colors.chatBg },

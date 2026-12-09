@@ -19,6 +19,7 @@ export interface Account {
   last_login: number | null;
   created_at: number;
   online: boolean;
+  can_send?: boolean; // nhan vien chi xem: false
 }
 
 export interface Contact {
@@ -52,6 +53,7 @@ export interface Message {
   ts: number;
   is_self: boolean;
   reactions?: Record<string, string[]> | null;
+  sent_by_name?: string; // nhan vien da gui tin nay qua ZaloFake
   recalled?: boolean;
 }
 
@@ -149,6 +151,7 @@ export interface PhoneSyncStatus {
 }
 
 export interface BookingReport {
+  irregular?: IrregularReport; // ca bat quy tac trong khung gio
   from: number;
   to: number;
   accounts: { id: string; name: string | null; online: boolean; data_from: number | null; data_to: number | null }[];
@@ -175,4 +178,64 @@ export type WsEvent =
   | { type: 'deleted'; accountId: string; threadId: string; msgIds: string[] }
   | { type: 'typing'; accountId: string; threadId: string }
   | { type: 'seen'; accountId: string; threadId: string }
-  | { type: 'delivered'; accountId: string; threadId: string };
+  | { type: 'delivered'; accountId: string; threadId: string }
+  | { type: 'calendar_changed'; accountId: string; dates: string[]; source: 'sheet' | 'app'; by?: string }
+  | { type: 'irregular_changed'; companyId: string; date: string };
+
+// --- Cong ty -> admin -> Zalo -> nhan vien ---
+export type Role = 'owner' | 'admin' | 'staff';
+export interface Me {
+  id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  company: { id: string; name: string } | null;
+  can_report: boolean;
+  accounts: { id: string; can_send: boolean }[];
+}
+export interface AdminUser {
+  id: string;
+  company_id: string | null;
+  username: string;
+  display_name: string | null;
+  role: Role;
+  active: boolean;
+  can_report: boolean;
+  created_at: number;
+  last_login: number | null;
+  zalo: { account_id: string; can_send: boolean }[];
+}
+export interface Company { id: string; name: string; created_at: number; accounts: { id: string; display_name: string | null }[]; users: number }
+export interface AuditEntry {
+  id: number; ts: number; company_id: string | null; user_id: string | null; user_name: string | null;
+  action: string; account_id: string | null; target: string | null; detail: any;
+}
+
+// --- Lich phong + ca bat quy tac ---
+export interface CalendarStatus {
+  spreadsheet_id: string | null; link: string | null; last_sync: number | null; last_error: string | null;
+  service_account: { configured: boolean; email: string | null };
+}
+export interface CalendarRoom { room: string; slots: { slot: number; label: string; start: number | null; end: number | null }[] }
+export interface CalendarAccount {
+  id: string; name: string | null; can_edit: boolean;
+  calendar: CalendarStatus; rooms: CalendarRoom[];
+  days: Record<string, Record<string, string[]>>; // date -> room -> [status theo ca]
+}
+export type PayStatus = 'hold' | 'deposit' | 'paid' | 'cancelled';
+export interface IrregularShift {
+  id: string; account_id: string; date: string; room: string; start: string; end: string; overnight: boolean;
+  customer: string | null; phone: string | null; price: number | null; deposit: number | null;
+  pay_status: PayStatus; pay_label: string; note: string | null;
+  created_by: string; created_by_name: string | null; updated_by_name: string | null;
+  created_at: number; updated_at: number; warnings: string[];
+}
+export interface CalendarResp {
+  from: string; to: string; accounts: CalendarAccount[];
+  places: { id: string; name: string | null; rooms: string[] }[];
+  irregular: IrregularShift[]; pay_status: Record<PayStatus, string>;
+}
+export interface IrregularReport {
+  items: IrregularShift[];
+  totals: { count: number; revenue: number; deposit: number; paid: number; unpaid: number };
+}
