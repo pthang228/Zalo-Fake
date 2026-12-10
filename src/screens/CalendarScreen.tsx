@@ -7,6 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { cardShadow, colors } from '../theme';
+import DatePickerModal from '../components/DatePickerModal';
 import { CalendarResp, IrregularShift, PayStatus } from '../types';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -24,6 +25,7 @@ export function CalendarScreen() {
   const { api, subscribe, me, isAdmin } = useApp();
   const insets = useSafeAreaInsets();
   const [date, setDate] = useState(iso(new Date()));
+  const [picking, setPicking] = useState(false);
   const [data, setData] = useState<CalendarResp | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyCell, setBusyCell] = useState<string | null>(null);
@@ -67,13 +69,17 @@ export function CalendarScreen() {
         <Text style={styles.hTitle}>Lịch phòng</Text>
         <View style={styles.dateBar}>
           <TouchableOpacity onPress={() => setDate(addDays(date, -1))} hitSlop={10}><Ionicons name="chevron-back" size={24} color="#fff" /></TouchableOpacity>
-          <TouchableOpacity onPress={() => setDate(iso(new Date()))} style={{ flex: 1 }}>
-            <Text style={styles.dateText}>{dayTitle(date)}</Text>
-            {date !== iso(new Date()) ? <Text style={styles.todayLink}>Về hôm nay</Text> : <Text style={styles.todayLink}>Hôm nay</Text>}
+          <TouchableOpacity onPress={() => setPicking(true)} style={{ flex: 1 }}>
+            <Text style={styles.dateText}>{dayTitle(date)} <Ionicons name="calendar-outline" size={15} color="#fff" /></Text>
+            <Text style={styles.todayLink}>{date === iso(new Date()) ? 'Hôm nay · chạm để chọn ngày' : 'Chạm để chọn ngày'}</Text>
           </TouchableOpacity>
+          {date !== iso(new Date()) ? (
+            <TouchableOpacity onPress={() => setDate(iso(new Date()))} style={styles.todayChip}><Text style={styles.todayChipText}>Hôm nay</Text></TouchableOpacity>
+          ) : null}
           <TouchableOpacity onPress={() => setDate(addDays(date, 1))} hitSlop={10}><Ionicons name="chevron-forward" size={24} color="#fff" /></TouchableOpacity>
         </View>
       </View>
+      <DatePickerModal visible={picking} value={date} onPick={setDate} onClose={() => setPicking(false)} />
 
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load()} />}>
         <View style={styles.legend}>
@@ -170,6 +176,7 @@ function ShiftForm({ value, places, payStatus, onClose, onSaved, onCancelled }: 
   const [price, setPrice] = useState(value.price != null ? String(value.price) : '');
   const [deposit, setDeposit] = useState(value.deposit != null ? String(value.deposit) : '');
   const [busy, setBusy] = useState(false);
+  const [pickDate, setPickDate] = useState(false);
   const set = (k: keyof IrregularShift, x: any) => setV((o) => ({ ...o, [k]: x }));
   const place = places.find((p) => p.id === v.account_id);
   const rooms = useMemo(() => place?.rooms || [], [place]);
@@ -203,10 +210,14 @@ function ShiftForm({ value, places, payStatus, onClose, onSaved, onCancelled }: 
           <Text style={styles.fLabel}>Ngày</Text>
           <View style={styles.dateRow}>
             <TouchableOpacity onPress={() => set('date', addDays(v.date!, -1))} hitSlop={8}><Ionicons name="chevron-back" size={22} color={colors.primary} /></TouchableOpacity>
-            <Text style={styles.fDate}>{dayTitle(v.date!)}</Text>
+            <TouchableOpacity onPress={() => setPickDate(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.fDate}>{dayTitle(v.date!)}</Text>
+              <Ionicons name="calendar-outline" size={17} color={colors.primary} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={() => set('date', addDays(v.date!, 1))} hitSlop={8}><Ionicons name="chevron-forward" size={22} color={colors.primary} /></TouchableOpacity>
           </View>
 
+          <DatePickerModal visible={pickDate} value={v.date!} onPick={(d) => set('date', d)} onClose={() => setPickDate(false)} />
           <Text style={styles.fLabel}>Cơ sở</Text>
           <View style={styles.chips}>
             {places.map((p) => (
@@ -281,6 +292,8 @@ const styles = StyleSheet.create({
   hTitle: { color: '#fff', fontSize: 20, fontWeight: '700', marginBottom: 10 },
   dateBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8 },
   dateText: { color: '#fff', fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  todayChip: { backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 12, paddingHorizontal: 9, paddingVertical: 4 },
+  todayChipText: { color: '#fff', fontSize: 12, fontWeight: '600' },
   todayLink: { color: 'rgba(255,255,255,0.8)', fontSize: 12, textAlign: 'center', marginTop: 1 },
   card: { backgroundColor: colors.bg, marginHorizontal: 12, marginTop: 12, borderRadius: 16, padding: 14, ...cardShadow },
   legend: { flexDirection: 'row', gap: 14, marginHorizontal: 16, marginTop: 12 },

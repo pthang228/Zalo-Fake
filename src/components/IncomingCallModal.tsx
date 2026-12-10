@@ -5,7 +5,7 @@ import { LiveCall } from '../types';
 import { Avatar } from './Avatar';
 import { colors } from '../theme';
 
-// Cuoc goi den toan man hinh: Nghe (thoai / video) hoac Tu choi. Nguoi khong co quyen gui chi xem.
+// Cuoc goi den toan man hinh: Nghe (tu dung loai thoai / video) hoac Tu choi. Nguoi khong co quyen gui chi xem.
 export function IncomingCallModal({ call, accountName, canAnswer, onAnswer, onReject, onDismiss }: {
   call: LiveCall | null; accountName?: string | null; canAnswer: boolean;
   onAnswer: (video: boolean) => void; onReject: () => Promise<void> | void; onDismiss: () => void;
@@ -43,8 +43,8 @@ export function IncomingCallModal({ call, accountName, canAnswer, onAnswer, onRe
           {canAnswer ? (
             <>
               <Btn color="#E4483B" icon="call" rotate label="Từ chối" disabled={busy} onPress={async () => { setBusy(true); await onReject(); }} />
-              {call.video ? <Btn color="#0068FF" icon="videocam" label="Nghe video" disabled={busy} onPress={() => onAnswer(true)} /> : null}
-              <Btn color="#22C55E" icon="call" label={call.video ? 'Chỉ nghe' : 'Nghe'} disabled={busy} onPress={() => onAnswer(false)} />
+              {/* Tu nghe dung loai: goi video -> bat camera, goi thoai -> chi tieng */}
+              <Btn color="#22C55E" icon={call.video ? 'videocam' : 'call'} label="Nghe" disabled={busy} onPress={() => onAnswer(!!call.video)} />
             </>
           ) : (
             <Btn color="rgba(255,255,255,0.2)" icon="close" label="Đóng" onPress={onDismiss} />
