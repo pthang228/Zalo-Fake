@@ -52,6 +52,20 @@ export class ApiClient {
   reconnectAccount(id: string) {
     return this.req<{ account: Account }>(`/accounts/${id}/reconnect`, { method: 'POST' }).then((r) => r.account);
   }
+  // Thong bao qua Telegram
+  telegramStatus() {
+    return this.req<{ enabled: boolean; linked: boolean; chatName: string | null }>('/notify/telegram');
+  }
+  telegramLink() {
+    return this.req<{ url: string; bot: string }>('/notify/telegram/link', { method: 'POST' });
+  }
+  telegramTest() {
+    return this.req<{ ok: boolean }>('/notify/telegram/test', { method: 'POST' });
+  }
+  telegramUnlink() {
+    return this.req<{ ok: boolean }>('/notify/telegram', { method: 'DELETE' });
+  }
+
   syncContacts(id: string) {
     return this.req<{ ok: boolean }>(`/accounts/${id}/sync`, { method: 'POST' });
   }

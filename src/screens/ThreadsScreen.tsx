@@ -38,10 +38,13 @@ export function ThreadsScreen({ navigation }: any) {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    if (api && activeAccount) { try { await api.syncContacts(activeAccount.id); } catch { /* */ } }
-    await load();
+    // Dong bo danh ba tren may chu co the mat vai phut (Zalo gioi han toc do) -> chay ngam, KHONG cho.
+    // Ket qua ve qua su kien contacts_synced -> danh sach tu tai lai.
+    if (api && activeAccount && isAdmin) api.syncContacts(activeAccount.id).catch(() => {});
+    // Chi cho tai lai danh sach; toi da 8 giay de vong xoay luon tat
+    await Promise.race([load(), new Promise((r) => setTimeout(r, 8000))]);
     setRefreshing(false);
-  }, [api, activeAccount, load]);
+  }, [api, activeAccount, load, isAdmin]);
 
   // My Documents luon ghim dau danh sach (nhu Zalo)
   const filtered = useMemo(() => {

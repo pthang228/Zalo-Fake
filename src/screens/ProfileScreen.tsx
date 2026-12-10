@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
@@ -55,6 +56,33 @@ export function ProfileScreen({ navigation }: any) {
   const onLogout = () => Alert.alert('Đăng xuất?', undefined, [{ text: 'Huỷ', style: 'cancel' }, { text: 'Đăng xuất', style: 'destructive', onPress: () => logout() }]);
   const insets = useSafeAreaInsets();
   const [reconnecting, setReconnecting] = useState<string | null>(null);
+
+  // ---- Thong bao qua Telegram (bao ca khi app da tat) ----
+  const [tg, setTg] = useState<{ enabled: boolean; linked: boolean; chatName: string | null } | null>(null);
+  const loadTg = useCallback(() => { api?.telegramStatus().then(setTg).catch(() => setTg(null)); }, [api]);
+  useFocusEffect(loadTg);
+  const onTelegram = useCallback(async () => {
+    if (!api) return;
+    if (!tg?.enabled) {
+      Alert.alert('Chưa bật Telegram', 'Máy chủ chưa cài Telegram bot. Chủ hệ thống cần đặt TELEGRAM_BOT_TOKEN trên máy chủ (xem HUONG-DAN-THONG-BAO-TELEGRAM.md).');
+      return;
+    }
+    if (tg.linked) {
+      Alert.alert('Thông báo qua Telegram', `Đang gửi tới Telegram${tg.chatName ? ` của ${tg.chatName}` : ''}.`, [
+        { text: 'Đóng', style: 'cancel' },
+        { text: 'Gửi thử', onPress: () => api.telegramTest().then(() => Alert.alert('Đã gửi', 'Mở Telegram để xem.')).catch((e) => Alert.alert('Lỗi', e.message)) },
+        { text: 'Tắt', style: 'destructive', onPress: () => api.telegramUnlink().then(loadTg).catch((e) => Alert.alert('Lỗi', e.message)) },
+      ], { cancelable: true });
+      return;
+    }
+    try {
+      const r = await api.telegramLink();
+      Alert.alert('Bật thông báo qua Telegram', 'Telegram sẽ mở ra, bấm "Bắt đầu" (Start) trong chat với bot là xong. Mã có hạn 15 phút.', [
+        { text: 'Huỷ', style: 'cancel' },
+        { text: 'Mở Telegram', onPress: () => { Linking.openURL(r.url).catch(() => Alert.alert('Không mở được Telegram', r.url)); } },
+      ]);
+    } catch (e: any) { Alert.alert('Lỗi', e.message); }
+  }, [api, tg, loadTg]);
 
   const onReconnect = useCallback(async (acc: Account) => {
     if (!api) return;
@@ -223,6 +251,7 @@ export function ProfileScreen({ navigation }: any) {
 
       <Text style={styles.groupTitle}>Tài khoản</Text>
       <View style={styles.group}>
+        <Row icon="paper-plane" color="#229ED9" label="Thông báo qua Telegram" sub={tg?.linked ? 'Đang bật · báo cả khi app tắt' : 'Báo tin mới cả khi app tắt'} value={tg?.linked ? 'Bật' : undefined} onPress={onTelegram} />
         {me && me.id !== 'system' ? <Row icon="key" color={colors.textMuted} label="Đổi mật khẩu" onPress={onChangePassword} /> : null}
         <Row icon="server" color={colors.textMuted} label="Máy chủ" onPress={() => navigation.navigate('Setup')} last />
       </View>

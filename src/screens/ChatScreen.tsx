@@ -132,17 +132,34 @@ export function ChatScreen({ route, navigation }: any) {
     return unsub;
   }, [subscribe, activeAccount, threadId, api, load]);
 
+  // Tu tai tin cu khi cuon gan dau (khong can nut). Het tin thi dung.
+  const noMoreOlder = useRef(false);
+  const olderBusy = useRef(false);
+  const scrollY = useRef(0);
+  const contentH = useRef(0);
+  const keepFrom = useRef<{ y: number; h: number } | null>(null); // web: giu nguyen cho dang doc khi chen tin cu len tren
+  const armed = useRef(false); // chi tu tai sau khi danh sach da cuon xuong cuoi (tranh tai luc vua mo)
+  useEffect(() => { noMoreOlder.current = false; armed.current = false; }, [threadId]);
   const loadOlder = useCallback(async () => {
-    if (loadingOlder || messages.length === 0 || !api || !activeAccount) return;
+    if (olderBusy.current || noMoreOlder.current || messages.length < 30 || !api || !activeAccount) return;
+    olderBusy.current = true;
     setLoadingOlder(true);
     try {
       const older = await api.listMessages(activeAccount.id, threadId, { limit: 50, before: messages[0].ts });
+      if (older.length < 50) noMoreOlder.current = true;
+      if (Platform.OS === 'web' && older.length) keepFrom.current = { y: scrollY.current, h: contentH.current };
       if (older.length) setMessages((prev) => {
         const ids = new Set(prev.map((m) => m.id));
         return [...older.filter((m) => !ids.has(m.id)), ...prev].sort((a, b) => a.ts - b.ts);
       });
-    } catch { /* */ } finally { setLoadingOlder(false); }
-  }, [loadingOlder, messages, api, activeAccount, threadId]);
+    } catch { /* */ } finally { olderBusy.current = false; setLoadingOlder(false); }
+  }, [messages, api, activeAccount, threadId]);
+  // Tai xong ma van dang o sat dau (khong con su kien cuon de goi lai) -> tai tiep
+  useEffect(() => {
+    if (loadingOlder || !armed.current || noMoreOlder.current || scrollY.current >= 400) return;
+    const t = setTimeout(() => { if (scrollY.current < 400) loadOlder(); }, 300);
+    return () => clearTimeout(t);
+  }, [loadingOlder, loadOlder]);
 
   const onSend = async () => {
     const t = text.trim();
@@ -602,14 +619,33 @@ export function ChatScreen({ route, navigation }: any) {
           keyExtractor={(it) => it.id}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
-          onContentSizeChange={() => { if (!jumping.current) listRef.current?.scrollToEnd({ animated: false }); }}
+          onContentSizeChange={(_w, h) => {
+            const k = keepFrom.current;
+            if (k && h > k.h) { keepFrom.current = null; listRef.current?.scrollToOffset({ offset: k.y + (h - k.h), animated: false }); }
+            else if (!jumping.current) listRef.current?.scrollToEnd({ animated: false });
+            contentH.current = h;
+          }}
+          maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : { minIndexForVisible: 0 }}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            const y = contentOffset.y;
+            scrollY.current = y;
+            if (y > 600) armed.current = true;
+            if (armed.current) {
+              // Dang doc tin cu (xa cuoi) -> khong tu keo xuong cuoi; quay ve gan cuoi -> lai bam theo tin moi
+              const fromBottom = contentSize.height - layoutMeasurement.height - y;
+              if (fromBottom > 250) jumping.current = true;
+              else if (fromBottom < 60) jumping.current = false;
+              if (y < 400) loadOlder();
+            }
+          }}
+          scrollEventThrottle={100}
           onScrollToIndexFailed={(info) => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
           onScrollBeginDrag={() => { jumping.current = true; }}
           onEndReached={() => { jumping.current = false; }}
           ListHeaderComponent={
             <View style={styles.loadOlderWrap}>
-              {loadingOlder ? <ActivityIndicator color={colors.textMuted} /> :
-                messages.length >= 50 ? <TouchableOpacity onPress={loadOlder}><Text style={styles.loadOlder}>Tải tin cũ hơn</Text></TouchableOpacity> : null}
+              {loadingOlder ? <ActivityIndicator color={colors.textMuted} /> : null}
             </View>
           }
         />
