@@ -307,6 +307,9 @@ export class ApiClient {
   startCall(accountId: string, body: { threadId: string; peerName?: string | null; video: boolean; offer: string }) {
     return this.req<{ call: LiveCall; answer: string }>(`/accounts/${accountId}/calls/start`, { method: 'POST', body: JSON.stringify(body) });
   }
+  currentCall(accountId: string) {
+    return this.req<{ call: LiveCall | null }>(`/accounts/${accountId}/calls/current`).then((r) => r.call);
+  }
   answerCall(accountId: string, callId: string, body: { offer: string; video: boolean }) {
     return this.req<{ call: LiveCall; answer: string }>(`/accounts/${accountId}/calls/${callId}/answer`, { method: 'POST', body: JSON.stringify(body) });
   }

@@ -142,14 +142,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshAccounts, refreshUnread]);
 
+  // Mo app (hoac quay lai app / noi lai may chu) khi co nguoi dang goi: WebSocket khong phat lai
+  // su kien call_incoming da qua -> hoi may chu cuoc goi dang do chuong cua tung Zalo
+  const checkRinging = useCallback(async () => {
+    const api = apiRef.current; if (!api) return;
+    try {
+      const list = await api.listAccounts();
+      for (const acc of list) {
+        const call = await api.currentCall(acc.id).catch(() => null);
+        if (call && call.direction === 'incoming' && call.state === 'ringing') {
+          setIncomingCall((cur) => cur ?? call);
+          return;
+        }
+      }
+    } catch { /* may chu chua san sang */ }
+  }, []);
+
   const connectWs = useCallback((s: Settings) => {
     wsRef.current?.close();
     const ws = new WsManager(s.baseUrl, s.token);
-    ws.onStatusChange = (c) => setWsConnected(c);
+    ws.onStatusChange = (c) => { setWsConnected(c); if (c) checkRinging(); };
     ws.subscribe(handleWsEvent);
     ws.connect();
     wsRef.current = ws;
-  }, [handleWsEvent]);
+  }, [handleWsEvent, checkRinging]);
 
   // Dung 1 bo setting: tao lai API client + WebSocket
   const settingsRef = useRef<Settings | null>(null);
@@ -256,7 +272,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Quay lai app (co the da doi mang) -> chon lai dia chi
   useEffect(() => {
-    const sub = RNAppState.addEventListener('change', (st) => { if (st === 'active') reResolve(); });
+    const sub = RNAppState.addEventListener('change', (st) => { if (st === 'active') { reResolve(); checkRinging(); } });
     return () => sub.remove();
   }, [reResolve]);
 
