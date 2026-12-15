@@ -157,8 +157,12 @@ export interface PhoneSyncStatus {
   result?: { totals: { files: number; saved: number; skipped: number; failed: number } } | null;
 }
 
+export interface NewCustomer { account_id: string; thread_id: string; name: string | null; avatar: string | null; first_ts: number }
+export interface NewCustomers { total: number; byAccount: Record<string, number>; list: NewCustomer[] }
+
 export interface BookingReport {
   irregular?: IrregularReport; // ca bat quy tac trong khung gio
+  newCustomers?: NewCustomers; // khach moi: nguoi la nhan toi lan dau trong khung gio
   from: number;
   to: number;
   accounts: { id: string; name: string | null; online: boolean; data_from: number | null; data_to: number | null }[];

@@ -149,6 +149,7 @@ export function ReportScreen({ navigation }: any) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [showNew, setShowNew] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
 
@@ -223,6 +224,12 @@ export function ReportScreen({ navigation }: any) {
   );
 
   const t = report?.totals;
+  const nc = report?.newCustomers;
+  const accName = (id: string) => accounts.find((a) => a.id === id)?.display_name || id;
+  const openNew = async (c: { account_id: string; thread_id: string; name: string | null; avatar: string | null }) => {
+    await setActiveAccount(c.account_id);
+    navigation.navigate('Chat', { threadId: c.thread_id, threadType: 'user', name: c.name, avatar: c.avatar });
+  };
   const header = (
     <View>
       <View style={styles.section}>
@@ -268,6 +275,31 @@ export function ReportScreen({ navigation }: any) {
             Đã trả đủ {t.paid_full} · Đã cọc {t.deposit_paid} · Gửi ảnh, chưa xác nhận {t.proof_sent} · Chưa chuyển {t.unpaid}{t.review || t.ai_only ? ` · Cần xem lại ${(t.review || 0) + (t.ai_only || 0)}` : ''}
           </Text>
           {!!aiLine(report?.ai, t) && <Text style={styles.aiLine}>{aiLine(report?.ai, t)}</Text>}
+        </View>
+      )}
+
+      {/* Khach moi: nguoi la nhan toi lan dau trong khung gio */}
+      {nc && (
+        <View style={styles.section}>
+          <TouchableOpacity style={styles.ncHead} onPress={() => setShowNew((v) => !v)} disabled={!nc.total}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.irrTitle}>Khách mới: {nc.total}</Text>
+              <Text style={styles.counts}>
+                {nc.total ? Object.entries(nc.byAccount).map(([id, n]) => `${accName(id)} ${n}`).join(' · ') : 'Chưa có người lạ nhắn tới trong khung này'}
+              </Text>
+            </View>
+            {nc.total ? <Text style={styles.ncToggle}>{showNew ? 'Ẩn' : 'Xem'}</Text> : null}
+          </TouchableOpacity>
+          {showNew && nc.list.map((c) => (
+            <TouchableOpacity key={c.account_id + c.thread_id} style={styles.ncRow} onPress={() => openNew(c)}>
+              <Avatar uri={c.avatar} name={c.name || 'Khách'} size={34} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.ncName} numberOfLines={1}>{c.name || 'Khách chưa có tên'}</Text>
+                <Text style={styles.ncSub} numberOfLines={1}>{fmtFull(c.first_ts)}{selected.length > 1 ? ` · ${accName(c.account_id)}` : ''}</Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+          {showNew && nc.total > nc.list.length ? <Text style={styles.ncSub}>… và {nc.total - nc.list.length} khách nữa</Text> : null}
         </View>
       )}
 
@@ -379,6 +411,11 @@ export function ReportScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
+  ncHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ncToggle: { color: colors.primary, fontWeight: '600', fontSize: 14 },
+  ncRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
+  ncName: { fontSize: 15, color: colors.text, fontWeight: '600' },
+  ncSub: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
   irrTitle: { fontSize: 15, fontWeight: '700', color: colors.text, marginBottom: 4 },
   irrRow: { fontSize: 13.5, color: colors.text, marginTop: 5 },
   container: { flex: 1, backgroundColor: colors.bgMuted },
