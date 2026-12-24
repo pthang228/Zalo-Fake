@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Settings } from '../types';
+import { Account, Settings } from '../types';
 
 const SETTINGS_KEY = 'zalofake.settings';
 const ACTIVE_ACCOUNT_KEY = 'zalofake.activeAccount';
@@ -32,4 +32,14 @@ export async function loadActiveAccount(): Promise<string | null> {
 
 export async function saveActiveAccount(id: string): Promise<void> {
   await AsyncStorage.setItem(ACTIVE_ACCOUNT_KEY, id);
+}
+
+// Danh sach Zalo lan truoc: mo app la co ngay, khong phai cho may chu tra loi
+const ACCOUNTS_KEY = 'zalofake.accounts';
+export async function loadAccounts(): Promise<Account[]> {
+  const raw = await AsyncStorage.getItem(ACCOUNTS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+export async function saveAccounts(list: Account[]): Promise<void> {
+  await AsyncStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
 }

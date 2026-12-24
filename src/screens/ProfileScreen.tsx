@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
+import { dots } from '../format';
 import { Account, PhoneSyncStatus } from '../types';
 
 const syncRunning = (s?: PhoneSyncStatus | null) => !!s && !['idle', 'done', 'error', 'cancelled'].includes(s.state);
@@ -124,7 +125,7 @@ export function ProfileScreen({ navigation }: any) {
         if (!syncRunning(s)) {
           if (s.state === 'done') {
             const t = s.result?.totals;
-            Alert.alert('Đồng bộ xong', t ? `Đã thêm ${t.saved.toLocaleString('vi-VN')} tin mới (bỏ qua ${t.skipped.toLocaleString('vi-VN')} tin đã có).` : s.message);
+            Alert.alert('Đồng bộ xong', t ? `Đã thêm ${dots(t.saved)} tin mới (bỏ qua ${dots(t.skipped)} tin đã có).` : s.message);
             refreshAccounts();
           } else if (s.state === 'error') Alert.alert('Đồng bộ lỗi', s.message);
           return;

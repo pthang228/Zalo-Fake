@@ -7,6 +7,7 @@ import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
 import { colors } from '../theme';
+import { dm, hm, WEEKDAY } from '../format';
 import { AdminUser, AuditEntry, Company } from '../types';
 
 export type AdminTab = 'users' | 'zalo' | 'audit' | 'company';
@@ -27,15 +28,14 @@ function actionIcon(a: string): [any, string] {
   if (a.startsWith('zalo')) return ['logo-whatsapp', '#D97706'];
   return ['settings', colors.textMuted];
 }
-const hhmm = (ts: number) => new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-const fmt = (ts?: number | null) => (ts ? new Date(ts).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—');
+const fmt = (ts?: number | null) => (ts ? `${hm(ts)} ${dm(ts)}` : '—');
 function dayLabel(ts: number) {
   const d = new Date(ts); d.setHours(0, 0, 0, 0);
   const t = new Date(); t.setHours(0, 0, 0, 0);
   const diff = Math.round((t.getTime() - d.getTime()) / 86400000);
   if (diff === 0) return 'Hôm nay';
   if (diff === 1) return 'Hôm qua';
-  return d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
+  return `${WEEKDAY[d.getDay()]}, ${dm(ts)}`;
 }
 
 function HeaderAdd({ onPress }: { onPress: () => void }) {
@@ -241,7 +241,7 @@ export function AdminScreen({ navigation, route }: any) {
                         <Text style={styles.logMain} numberOfLines={1}>{ACTION[e.action] || e.action}{e.target ? <Text style={styles.logTarget}>  {e.target}</Text> : null}</Text>
                         <Text style={styles.sub} numberOfLines={1}>{[e.user_name || 'Hệ thống', e.account_id ? accName(e.account_id) : null].filter(Boolean).join(' · ')}</Text>
                       </View>
-                      <Text style={styles.logTime}>{hhmm(e.ts)}</Text>
+                      <Text style={styles.logTime}>{hm(e.ts)}</Text>
                     </View>
                   );
                 })}

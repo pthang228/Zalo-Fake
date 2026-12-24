@@ -2,6 +2,10 @@ import { WsEvent } from '../types';
 
 type Listener = (ev: WsEvent) => void;
 
+// May chu gui 'ping' moi 30 giay. Qua 75 giay khong thay gi = ket noi da chet ma dien thoai khong biet
+// (vd. Wi-Fi cua may chu rot 1 luc) -> phai tu noi lai, khong thi app im lang mai.
+const SILENT_MS = 75000;
+
 // Quan ly ket noi WebSocket toi backend, tu dong ket noi lai khi rot.
 export class WsManager {
   private url: string;
@@ -9,6 +13,10 @@ export class WsManager {
   private listeners = new Set<Listener>();
   private reconnectTimer: any = null;
   private closedByUser = false;
+  private failed = false;   // lan noi gan nhat khong thanh -> cho 3 giay; vua rot thi noi lai ngay
+  private lastSeen = 0;
+  private pings = false;    // may chu nay co gui ping khong
+  private watchdog: any = null;
   onStatusChange?: (connected: boolean) => void;
 
   constructor(baseUrl: string, token: string) {
@@ -19,33 +27,55 @@ export class WsManager {
 
   connect() {
     this.closedByUser = false;
+    this.watchdog ??= setInterval(() => this.wake(), 20000);
+    this.open();
+  }
+
+  // Goi khi app vua mo lai (va moi 20 giay): ket noi da dong / da chet thi noi lai ngay
+  wake() {
+    if (this.closedByUser) return;
+    const state = this.ws?.readyState;
+    if (state === WebSocket.CONNECTING) return;
+    if (state === WebSocket.OPEN && !(this.pings && Date.now() - this.lastSeen > SILENT_MS)) return;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     this.open();
   }
 
   private open() {
+    const old = this.ws;
+    this.ws = null; // tu day su kien cua ket noi cu bi bo qua
+    try { old?.close(); } catch { /* */ }
+    let ws: WebSocket;
     try {
-      this.ws = new WebSocket(this.url);
+      ws = new WebSocket(this.url);
     } catch {
+      this.failed = true;
       this.scheduleReconnect();
       return;
     }
+    this.ws = ws;
+    this.lastSeen = Date.now();
 
-    this.ws.onopen = () => this.onStatusChange?.(true);
+    ws.onopen = () => { if (this.ws === ws) { this.failed = false; this.lastSeen = Date.now(); this.onStatusChange?.(true); } };
 
-    this.ws.onmessage = (e) => {
+    ws.onmessage = (e) => {
+      if (this.ws !== ws) return;
+      this.lastSeen = Date.now();
       try {
         const ev = JSON.parse(e.data) as WsEvent;
+        if (ev.type === 'ping') { this.pings = true; return; }
         this.listeners.forEach((l) => l(ev));
       } catch { /* bo qua */ }
     };
 
-    this.ws.onclose = () => {
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
       this.onStatusChange?.(false);
       if (!this.closedByUser) this.scheduleReconnect();
     };
 
-    this.ws.onerror = () => {
-      try { this.ws?.close(); } catch { /* */ }
+    ws.onerror = () => {
+      try { ws.close(); } catch { /* */ }
     };
   }
 
@@ -54,7 +84,8 @@ export class WsManager {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.closedByUser) this.open();
-    }, 3000);
+    }, this.failed ? 3000 : 300);
+    this.failed = true;
   }
 
   subscribe(listener: Listener): () => void {
@@ -65,6 +96,7 @@ export class WsManager {
   close() {
     this.closedByUser = true;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    clearInterval(this.watchdog); this.watchdog = null;
     try { this.ws?.close(); } catch { /* */ }
     this.ws = null;
   }

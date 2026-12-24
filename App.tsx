@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AppProvider, useApp } from './src/state/AppContext';
+import { useUnreadTotal } from './src/state/threads';
 import { SetupScreen } from './src/screens/SetupScreen';
 import { AddAccountScreen } from './src/screens/AddAccountScreen';
 import { ThreadsScreen } from './src/screens/ThreadsScreen';
@@ -40,7 +41,8 @@ const ICONS: Record<string, [keyof typeof Ionicons.glyphMap, keyof typeof Ionico
 };
 
 function MainTabs() {
-  const { unreadTotal, me } = useApp();
+  const { me } = useApp();
+  const unreadTotal = useUnreadTotal();
   const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
@@ -71,8 +73,9 @@ function MainTabs() {
   );
 }
 
-function RootNavigator() {
-  const { ready, incomingCall, dismissIncomingCall, needsLogin, accounts, canSend, api } = useApp();
+// Man do chuong. Tach rieng de cuoc goi den khong ve lai ca bo dieu huong
+function IncomingCall() {
+  const { incomingCall, dismissIncomingCall, accounts, canSend, api } = useApp();
   const callAccount = incomingCall ? accounts.find((a) => a.id === incomingCall.accountId) : null;
   const answer = (video: boolean) => {
     const c = incomingCall; dismissIncomingCall();
@@ -83,6 +86,83 @@ function RootNavigator() {
     if (c && api) { try { await api.rejectCall(c.accountId, c.id); } catch { /* */ } }
     dismissIncomingCall();
   };
+  return (
+    <IncomingCallModal call={incomingCall} accountName={callAccount?.display_name} canAnswer={canSend(incomingCall?.accountId)}
+      onAnswer={answer} onReject={reject} onDismiss={dismissIncomingCall} />
+  );
+}
+
+// memo: khong co props -> khong ve lai khi trang thai chung cua app doi
+const MainNavigator = memo(function MainNavigator() {
+  return (
+    <NavigationContainer ref={navigationRef}>
+      <Stack.Navigator>
+        <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
+        <Stack.Screen name="Chat" component={ChatScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Call" component={CallScreen} options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: false }} />
+        <Stack.Screen
+          name="Forward"
+          component={ForwardScreen}
+          options={{ presentation: 'modal', headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+        />
+        <Stack.Screen
+          name="Shortcuts"
+          component={ShortcutsScreen}
+          options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+        />
+        <Stack.Screen
+          name="ShortcutEdit"
+          component={ShortcutEditScreen}
+          options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+        />
+        <Stack.Screen
+          name="ThreadInfo"
+          component={ThreadInfoScreen}
+          options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff', headerTitleAlign: 'center' }}
+        />
+        <Stack.Screen
+          name="Search"
+          component={SearchScreen}
+          options={{ headerShown: false, animation: 'fade' }}
+        />
+        <Stack.Screen
+          name="AddAccount"
+          component={AddAccountScreen}
+          options={{
+            title: 'Thêm tài khoản Zalo',
+            presentation: 'modal',
+            headerStyle: { backgroundColor: colors.primary },
+            headerTintColor: '#fff',
+          }}
+        />
+        <Stack.Screen
+          name="Admin"
+          component={AdminScreen}
+          options={{ title: 'Quản lý', headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+        />
+        <Stack.Screen
+          name="UserEdit"
+          component={UserEditScreen}
+          options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
+        />
+        <Stack.Screen
+          name="Setup"
+          component={SetupScreen}
+          options={{
+            title: 'Đăng nhập / máy chủ',
+            presentation: 'modal',
+            headerShown: true,
+            headerStyle: { backgroundColor: colors.primary },
+            headerTintColor: '#fff',
+          }}
+        />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+});
+
+function RootNavigator() {
+  const { ready, needsLogin } = useApp();
 
   if (!ready) {
     return (
@@ -107,72 +187,8 @@ function RootNavigator() {
 
   return (
     <>
-      <NavigationContainer ref={navigationRef}>
-        <Stack.Navigator>
-          <Stack.Screen name="Main" component={MainTabs} options={{ headerShown: false }} />
-          <Stack.Screen name="Chat" component={ChatScreen} options={{ headerShown: false }} />
-          <Stack.Screen name="Call" component={CallScreen} options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: false }} />
-          <Stack.Screen
-            name="Forward"
-            component={ForwardScreen}
-            options={{ presentation: 'modal', headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
-          />
-          <Stack.Screen
-            name="Shortcuts"
-            component={ShortcutsScreen}
-            options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
-          />
-          <Stack.Screen
-            name="ShortcutEdit"
-            component={ShortcutEditScreen}
-            options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
-          />
-          <Stack.Screen
-            name="ThreadInfo"
-            component={ThreadInfoScreen}
-            options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff', headerTitleAlign: 'center' }}
-          />
-          <Stack.Screen
-            name="Search"
-            component={SearchScreen}
-            options={{ headerShown: false, animation: 'fade' }}
-          />
-          <Stack.Screen
-            name="AddAccount"
-            component={AddAccountScreen}
-            options={{
-              title: 'Thêm tài khoản Zalo',
-              presentation: 'modal',
-              headerStyle: { backgroundColor: colors.primary },
-              headerTintColor: '#fff',
-            }}
-          />
-          <Stack.Screen
-            name="Admin"
-            component={AdminScreen}
-            options={{ title: 'Quản lý', headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
-          />
-          <Stack.Screen
-            name="UserEdit"
-            component={UserEditScreen}
-            options={{ headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' }}
-          />
-          <Stack.Screen
-            name="Setup"
-            component={SetupScreen}
-            options={{
-              title: 'Đăng nhập / máy chủ',
-              presentation: 'modal',
-              headerShown: true,
-              headerStyle: { backgroundColor: colors.primary },
-              headerTintColor: '#fff',
-            }}
-          />
-        </Stack.Navigator>
-      </NavigationContainer>
-
-      <IncomingCallModal call={incomingCall} accountName={callAccount?.display_name} canAnswer={canSend(incomingCall?.accountId)}
-        onAnswer={answer} onReject={reject} onDismiss={dismissIncomingCall} />
+      <MainNavigator />
+      <IncomingCall />
     </>
   );
 }

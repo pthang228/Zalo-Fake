@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { Message, MessageQuote } from '../types';
@@ -9,6 +9,8 @@ import { VoiceBubble } from './VoiceBubble';
 import { VideoThumb } from './VideoThumb';
 import { reactionEmoji } from '../reactions';
 import { ForwardButton, HeartButton } from './QuickActions';
+import { ViewImage } from './ImageViewer';
+import { hm } from '../format';
 
 function ReactionPill({ reactions, self }: { reactions: Record<string, string[]>; self?: boolean }) {
   const entries = Object.entries(reactions || {}).filter(([, uids]) => uids?.length);
@@ -25,10 +27,6 @@ const rpStyles = StyleSheet.create({
   pill: { position: 'absolute', bottom: -12, backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 7, height: 24, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
   text: { fontSize: 13 },
 });
-
-function timeLabel(ts: number) {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
 
 function parseParams(a: any): any {
   if (!a?.params) return {};
@@ -62,7 +60,7 @@ function fileStyle(ext: string): { color: string; label?: string; icon?: any } {
   if (!e) return { color: '#64748B', icon: 'folder' };
   return { color: '#64748B', icon: 'document' };
 }
-function FileIcon({ ext }: { ext: string }) {
+export function FileIcon({ ext }: { ext: string }) {
   const s = fileStyle(ext);
   return (
     <View style={[styles.fileIcon, { backgroundColor: s.color }]}>
@@ -87,7 +85,7 @@ function contactCard(m: Message): { name: string; avatar: string | null; qr: str
 const missingMedia = (m: Message) => !m.attachments && /^\[(Hình ảnh|Video)\]$/.test(String(m.content || '').trim());
 
 // Xac dinh media cua tin nhan
-function mediaOf(m: Message): {
+export function mediaOf(m: Message): {
   kind: 'image' | 'video' | 'sticker' | 'voice' | 'file' | null; display: string | null; play: string | null;
   fileName?: string; ext?: string; size?: number; duration?: number; ratio?: number;
 } {
@@ -148,19 +146,18 @@ function QuoteBox({ q, self, onPress }: { q: MessageQuote; self: boolean; onPres
   );
 }
 
-export function MessageBubble({ message, showSender, showAvatar, showTime = true, showHeart, onLongPress, onPress, onOpenVideo, onForward, onHeart, onQuotePress }: {
+export function MessageBubble({ message, showSender, showAvatar, showTime = true, showHeart, onLongPress, onPress, onOpenVideo, onOpenImage, onForward, onHeart, onQuotePress }: {
   onQuotePress?: (q: MessageQuote) => void;
   message: Message; showSender?: boolean; showAvatar?: boolean; showTime?: boolean; showHeart?: boolean;
-  onLongPress?: (m: Message) => void; onPress?: () => void; onOpenVideo?: (url: string) => void;
+  onLongPress?: (m: Message) => void; onPress?: () => void; onOpenVideo?: (url: string) => void; onOpenImage?: (img: ViewImage) => void;
   onForward?: (m: Message) => void; onHeart?: (m: Message) => void;
 }) {
   const self = message.is_self;
   const media = mediaOf(message);
-  const [viewer, setViewer] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   const openMedia = () => {
-    if (media.kind === 'image' && media.display) setViewer(true);
+    if (media.kind === 'image' && media.display) onOpenImage?.({ thumb: media.display, full: media.play || media.display });
     else if (media.kind === 'video' && media.play) {
       if (onOpenVideo) onOpenVideo(media.play); else Linking.openURL(media.play).catch(() => {});
     } else if (media.play) Linking.openURL(media.play).catch(() => {});
@@ -176,7 +173,7 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
     : showHeart && onHeart && !recalled && media.kind !== 'sticker' ? <HeartButton self={self} onPress={() => onHeart(message)} /> : null;
   const bubbleStyle = [styles.bubble, self ? styles.bubbleSelf : styles.bubbleOther];
   // Tin do nhan vien gui qua ZaloFake: hien ten nguoi gui (chi nguoi trong cong ty thay)
-  const time = showTime ? <Text style={styles.time}>{timeLabel(message.ts)}{self && message.sent_by_name ? ` · ${message.sent_by_name}` : ''}</Text> : null;
+  const time = showTime ? <Text style={styles.time}>{hm(message.ts)}{self && message.sent_by_name ? ` · ${message.sent_by_name}` : ''}</Text> : null;
 
   const renderInner = () => {
     if (recalled) {
@@ -281,14 +278,6 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
         </View>
       </View>
       {!self ? fwd : null}
-
-      {/* Xem anh toan man hinh: hien ngay anh nho da tai, anh net thay vao khi xong */}
-      <Modal visible={viewer} transparent animationType="fade" onRequestClose={() => setViewer(false)}>
-        <Pressable style={styles.viewerBg} onPress={() => setViewer(false)}>
-          {media.play && <Image source={{ uri: media.play }} placeholder={media.display ? { uri: media.display } : undefined} placeholderContentFit="contain" style={styles.viewerImg} contentFit="contain" cachePolicy="memory-disk" />}
-          <View style={styles.viewerClose}><Ionicons name="close" size={30} color="#fff" /></View>
-        </Pressable>
-      </Modal>
     </Pressable>
   );
 }
@@ -336,7 +325,4 @@ const styles = StyleSheet.create({
   cardLabel: { backgroundColor: '#fff', color: colors.textMuted, fontSize: 13, paddingHorizontal: 12, paddingVertical: 8 },
   missing: { width: 200, height: 120, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12 },
   missingText: { fontSize: 12.5, color: colors.textMuted, textAlign: 'center' },
-  viewerBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' },
-  viewerImg: { width: '100%', height: '80%' },
-  viewerClose: { position: 'absolute', top: 50, right: 20 },
 });

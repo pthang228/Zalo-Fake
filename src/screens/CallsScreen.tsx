@@ -3,6 +3,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
+import { dmy, hm } from '../format';
 import { Call } from '../types';
 import { useFocusEffect } from '@react-navigation/native';
 
@@ -47,7 +48,7 @@ export function CallsScreen() {
               <Text style={styles.name}>{item.peer_name || item.peer_id || 'Khong ro'}</Text>
               <Text style={[styles.label, item.state === 'missed' && styles.missed]}>{callLabel(item)}</Text>
             </View>
-            <Text style={styles.time}>{new Date(item.ts).toLocaleString()}</Text>
+            <Text style={styles.time}>{hm(item.ts)} {dmy(item.ts)}</Text>
           </View>
         )}
         ItemSeparatorComponent={() => <View style={styles.sep} />}

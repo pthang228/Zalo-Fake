@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,16 +8,18 @@ import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
 import { Message, SearchAll, SearchContact, SearchFilter } from '../types';
 import { Highlight, snippetAround } from '../chat/highlight';
+import { dm, hm, sameDay } from '../format';
+import { useStable } from '../useStable';
 
 const RECENT_KEY = 'zf:recentSearch';
-const pad2 = (n: number) => String(n).padStart(2, '0');
+const FAILED = 'Không tìm được. Kiểm tra kết nối tới máy chủ rồi thử lại.';
 const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 // Gio kieu Zalo: hom nay "10:25", trong tuan "T3", cu hon "12/10", khac nam "12/10/25"
 function when(ts: number) {
   const d = new Date(ts); const now = new Date();
-  if (d.toDateString() === now.toDateString()) return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (sameDay(d, now)) return hm(ts);
   if (now.getTime() - ts < 6 * 86400000) return WD[d.getDay()];
-  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}${d.getFullYear() !== now.getFullYear() ? '/' + String(d.getFullYear()).slice(2) : ''}`;
+  return dm(ts) + (d.getFullYear() !== now.getFullYear() ? '/' + String(d.getFullYear()).slice(2) : '');
 }
 function msgText(m: Message) {
   const t = (m.msg_type || '').toLowerCase(); const a: any = m.attachments || {};
@@ -25,86 +27,146 @@ function msgText(m: Message) {
   return m.content || (t.includes('photo') || t.includes('image') ? '[Hình ảnh]' : t.includes('video') ? '[Video]' : '[Đính kèm]');
 }
 
+type Hit = SearchAll['messages']['items'][number];
+
+// Cac dong deu memo: go them 1 chu khong phai ve lai ket qua dang hien
+const ContactRow = memo(function ContactRow({ c, q, onOpen }: { c: SearchContact; q: string; onOpen: (c: SearchContact) => void }) {
+  return (
+    <TouchableOpacity style={styles.cRow} onPress={() => onOpen(c)}>
+      <Avatar uri={c.avatar} name={c.name || c.id} size={48} />
+      <Highlight text={c.name || c.id} q={q} style={styles.cName} numberOfLines={1} />
+      {c.stranger ? <View style={styles.tag}><Text style={styles.tagText}>Người lạ</Text></View> : null}
+      <TouchableOpacity style={styles.msgBtn} onPress={() => onOpen(c)}><Text style={styles.msgBtnText}>Nhắn tin</Text></TouchableOpacity>
+    </TouchableOpacity>
+  );
+});
+
+// 1 hoi thoai co tin khop (tin moi nhat + so ket qua)
+const HitRow = memo(function HitRow({ hit, q, onOpen }: { hit: Hit; q: string; onOpen: (hit: Hit) => void }) {
+  const { thread, message, count } = hit;
+  return (
+    <TouchableOpacity style={styles.row} onPress={() => onOpen(hit)}>
+      <Avatar uri={thread.avatar} name={thread.name || thread.id} size={48} />
+      <View style={styles.mid}>
+        <View style={styles.nameRow}>
+          <Text style={styles.name} numberOfLines={1}>{thread.name || thread.id}</Text>
+          <Text style={styles.time}>{when(message.ts)}</Text>
+        </View>
+        <Highlight text={(message.is_self ? 'Bạn: ' : '') + snippetAround(msgText(message), q)} q={q} style={styles.snippet} numberOfLines={1} />
+        {count > 1 ? (
+          <View style={styles.countRow}><Text style={styles.countText}>{count > 99 ? '99+' : count} kết quả phù hợp</Text><Ionicons name="chevron-forward" size={16} color={colors.textMuted} /></View>
+        ) : null}
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+// 1 tin khop khi tim trong 1 hoi thoai
+const MessageRow = memo(function MessageRow({ m, q, peer, onOpen }: { m: Message; q: string; peer: string; onOpen: (m: Message) => void }) {
+  const who = m.is_self ? 'Bạn' : m.sender_name || peer;
+  return (
+    <TouchableOpacity style={[styles.row, { paddingHorizontal: 16 }]} onPress={() => onOpen(m)}>
+      <Avatar uri={null} name={who} size={44} />
+      <View style={styles.mid}>
+        <View style={styles.nameRow}>
+          <Text style={styles.name} numberOfLines={1}>{who}</Text>
+          <Text style={styles.time}>{when(m.ts)}</Text>
+        </View>
+        <Highlight text={snippetAround(msgText(m), q)} q={q} style={styles.snippet} numberOfLines={2} />
+      </View>
+    </TouchableOpacity>
+  );
+});
+const Separator = () => <View style={styles.sep} />;
+const keyOf = (m: Message) => m.id;
+
 // Tim kiem kieu Zalo. Khong co threadId: tim tat ca (Lien he / Nhom / Tin nhan). Co threadId: tim trong 1 hoi thoai.
 export function SearchScreen({ route, navigation }: any) {
-  const { threadId, threadName, threadType, avatar, q: q0 } = route.params || {};
+  const { threadId, threadName, threadType, avatar, q: q0, filter: filter0 } = route.params || {};
   const inThread = !!threadId;
-  const { api, activeAccount } = useApp();
+  const { api, activeAccountId } = useApp();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState<string>(q0 || '');
-  const [filter, setFilter] = useState<SearchFilter>(null);
+  const [filter, setFilter] = useState<SearchFilter>(filter0 || null);
+  // Ket qua giu kem tu khoa cua no (q): dang go tu moi thi ket qua cu van hien dung nhu cu
   const [all, setAll] = useState<SearchAll | null>(null);
-  const [list, setList] = useState<Message[]>([]);
-  const [total, setTotal] = useState(0);
+  const [found, setFound] = useState<{ q: string; total: number; messages: Message[] } | null>(null); // tim trong 1 hoi thoai
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [more, setMore] = useState(false);
   const [showAll, setShowAll] = useState<{ contacts: boolean; groups: boolean }>({ contacts: false, groups: false });
   const [recent, setRecent] = useState<string[]>([]);
-  const timer = useRef<any>(null);
-  const seq = useRef(0);
+  const q = query.trim();
+  const empty = !q && !filter;
 
   useEffect(() => { AsyncStorage.getItem(RECENT_KEY).then((v) => setRecent(v ? JSON.parse(v) : [])).catch(() => {}); }, []);
-  const remember = (q: string) => {
-    const t = q.trim(); if (!t) return;
-    const next = [t, ...recent.filter((x) => x.toLowerCase() !== t.toLowerCase())].slice(0, 10);
+  const remember = () => {
+    if (!q) return;
+    const next = [q, ...recent.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 10);
     setRecent(next); AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
   };
 
-  const run = useCallback(async (q: string, f: SearchFilter) => {
-    const my = ++seq.current;
-    if (!api || !activeAccount || (!q.trim() && !f)) { setAll(null); setList([]); setTotal(0); setLoading(false); return; }
-    setLoading(true);
-    try {
-      if (inThread) {
-        const r = await api.searchThread(activeAccount.id, threadId, q.trim(), { filter: f });
-        if (my === seq.current) { setList(r.messages); setTotal(r.total); }
-      } else {
-        const r = await api.searchAll(activeAccount.id, q.trim(), { filter: f, limit: 3 });
-        if (my === seq.current) { setAll(r); setShowAll({ contacts: false, groups: false }); }
-      }
-    } catch { /* */ } finally { if (my === seq.current) setLoading(false); }
-  }, [api, activeAccount, inThread, threadId]);
-
   useEffect(() => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => run(query, filter), query ? 300 : 0);
-    return () => clearTimeout(timer.current);
-  }, [query, filter, run]);
+    setLoading(false); setFailed(false);
+    if (!api || !activeAccountId || empty) { setAll(null); setFound(null); return; }
+    const ctl = new AbortController();
+    const run = async () => {
+      setLoading(true);
+      try {
+        if (inThread) {
+          const r = await api.searchThread(activeAccountId, threadId, q, { filter, signal: ctl.signal });
+          if (!ctl.signal.aborted) setFound({ q, ...r });
+        } else {
+          const r = await api.searchAll(activeAccountId, q, { filter, limit: 3, signal: ctl.signal });
+          if (!ctl.signal.aborted) { setAll(r); setShowAll({ contacts: false, groups: false }); }
+        }
+      } catch { if (!ctl.signal.aborted) setFailed(true); }
+      if (!ctl.signal.aborted) setLoading(false);
+    };
+    const timer = setTimeout(run, q ? 200 : 0);
+    // Go tiep, doi bo loc hay roi man tim kiem: huy lenh dang chay, khong de no chiem may chu va app
+    return () => { clearTimeout(timer); ctl.abort(); };
+  }, [api, activeAccountId, inThread, threadId, q, filter, empty]);
 
-  // "Xem them" tin nhan: tai them nhom hoi thoai (tim tat ca) / tin (trong hoi thoai)
+  // "Xem them" tin nhan: tai them nhom hoi thoai (tim tat ca) / tin (trong hoi thoai).
+  // cur === ...: trong luc cho ma da co ket qua cua tu khoa khac thi bo
   const loadMore = async () => {
-    if (!api || !activeAccount || more) return;
+    if (!api || !activeAccountId || more) return;
     setMore(true);
     try {
-      if (inThread) {
-        const r = await api.searchThread(activeAccount.id, threadId, query.trim(), { filter, offset: list.length });
-        setList((p) => [...p, ...r.messages]);
+      if (found) {
+        const r = await api.searchThread(activeAccountId, threadId, found.q, { filter, offset: found.messages.length });
+        setFound((cur) => (cur === found ? { ...cur, messages: [...cur.messages, ...r.messages] } : cur));
       } else if (all) {
-        const r = await api.searchAll(activeAccount.id, query.trim(), { filter, offset: all.messages.items.length, limit: 20 });
-        setAll({ ...all, messages: { ...all.messages, items: [...all.messages.items, ...r.messages.items] } });
+        const r = await api.searchAll(activeAccountId, all.q, { filter, offset: all.messages.items.length, limit: 20 });
+        setAll((cur) => (cur === all ? { ...cur, messages: { ...cur.messages, items: [...cur.messages.items, ...r.messages.items] } } : cur));
       }
-    } catch { /* */ } finally { setMore(false); }
+    } catch { /* bam lai de thu lai */ } finally { setMore(false); }
   };
 
-  const openChat = (c: SearchContact, focus?: Message) => {
-    remember(query);
+  const goChat = (c: SearchContact, focus?: Message) => {
+    remember();
     navigation.navigate('Chat', { threadId: c.id, threadType: c.type, name: c.name, avatar: c.avatar, ...(focus ? { focusMsgId: focus.id, focusTs: focus.ts } : {}) });
   };
-  const openThreadResults = (c: SearchContact) => {
-    remember(query);
-    navigation.push('Search', { threadId: c.id, threadName: c.name, threadType: c.type, avatar: c.avatar, q: query });
-  };
-
-  const q = query.trim();
-  const empty = !q && !filter;
+  const openContact = useStable((c: SearchContact) => goChat(c));
+  const openHit = useStable(({ thread, message, count }: Hit) => {
+    if (count === 1) { goChat(thread, message); return; }
+    remember();
+    navigation.push('Search', { threadId: thread.id, threadName: thread.name, threadType: thread.type, avatar: thread.avatar, q: query });
+  });
+  const openMessage = useStable((m: Message) => goChat({ id: threadId, type: threadType || m.thread_type || 'user', name: threadName, avatar }, m));
+  const foundQ = found?.q ?? '';
+  const renderMessage = useCallback(({ item }: { item: Message }) => (
+    <MessageRow m={item} q={foundQ} peer={threadName} onOpen={openMessage} />
+  ), [foundQ, threadName, openMessage]);
 
   const header = (
     <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
       <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={10}><Ionicons name="chevron-back" size={28} color="#fff" /></TouchableOpacity>
       <View style={styles.box}>
-        <Ionicons name="search" size={20} color={colors.textMuted} />
+        <View style={styles.boxIcon}>{loading ? <ActivityIndicator size="small" color={colors.primary} /> : <Ionicons name="search" size={20} color={colors.textMuted} />}</View>
         <TextInput style={styles.input} value={query} onChangeText={setQuery} autoFocus={!q0} placeholder={inThread ? 'Tìm tin nhắn' : 'Tìm kiếm'}
-          placeholderTextColor={colors.textLight} returnKeyType="search" onSubmitEditing={() => remember(query)} autoCorrect={false} />
+          placeholderTextColor={colors.textLight} returnKeyType="search" onSubmitEditing={remember} autoCorrect={false} />
         {query ? <TouchableOpacity onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" size={20} color={colors.textLight} /></TouchableOpacity> : null}
       </View>
     </View>
@@ -123,6 +185,7 @@ export function SearchScreen({ route, navigation }: any) {
 
   // ---------- Tim trong 1 hoi thoai ----------
   if (inThread) {
+    const list = found?.messages ?? []; const total = found?.total ?? 0;
     return (
       <View style={styles.root}>
         {header}
@@ -132,31 +195,20 @@ export function SearchScreen({ route, navigation }: any) {
         </View>
         <FlatList
           data={list}
-          keyExtractor={(m) => m.id}
+          keyExtractor={keyOf}
           keyboardShouldPersistTaps="handled"
           onScrollBeginDrag={Keyboard.dismiss}
           ListHeaderComponent={
             <View style={styles.section}>
               <Text style={styles.sTitle}>Tin nhắn {total ? <Text style={styles.sCount}>({total > 99 ? '99+' : total})</Text> : null}</Text>
               {chips}
-              {loading ? <ActivityIndicator color={colors.primary} style={{ marginVertical: 12 }} /> : null}
+              {failed ? <Text style={styles.none}>{FAILED}</Text> : null}
             </View>
           }
-          renderItem={({ item }) => (
-            <TouchableOpacity style={[styles.row, { paddingHorizontal: 16 }]} onPress={() => openChat({ id: threadId, type: threadType || item.thread_type || 'user', name: threadName, avatar }, item)}>
-              <Avatar uri={null} name={item.is_self ? 'Bạn' : item.sender_name || threadName} size={44} />
-              <View style={styles.mid}>
-                <View style={styles.nameRow}>
-                  <Text style={styles.name} numberOfLines={1}>{item.is_self ? 'Bạn' : item.sender_name || threadName}</Text>
-                  <Text style={styles.time}>{when(item.ts)}</Text>
-                </View>
-                <Highlight text={snippetAround(msgText(item), q)} q={q} style={styles.snippet} numberOfLines={2} />
-              </View>
-            </TouchableOpacity>
-          )}
-          ItemSeparatorComponent={() => <View style={styles.sep} />}
-          ListEmptyComponent={!loading && !empty ? <Text style={styles.none}>Không tìm thấy tin nhắn phù hợp</Text>
-            : empty ? <Text style={styles.none}>Nhập từ khoá, hoặc chọn Link / File</Text> : null}
+          renderItem={renderMessage}
+          ItemSeparatorComponent={Separator}
+          ListEmptyComponent={empty ? <Text style={styles.none}>Nhập từ khoá, hoặc chọn Link / File</Text>
+            : found && !failed ? <Text style={styles.none}>Không tìm thấy tin nhắn phù hợp</Text> : null}
           ListFooterComponent={list.length < total ? (
             <TouchableOpacity style={styles.more} onPress={loadMore}>{more ? <ActivityIndicator color={colors.primary} /> : <><Text style={styles.moreText}>Xem thêm</Text><Ionicons name="chevron-down" size={18} color={colors.text} /></>}</TouchableOpacity>
           ) : null}
@@ -168,16 +220,7 @@ export function SearchScreen({ route, navigation }: any) {
   // ---------- Tim tat ca ----------
   const contacts = all?.contacts || []; const groups = all?.groups || [];
   const msgs = all?.messages;
-  const nothing = !loading && all && !contacts.length && !groups.length && !msgs?.total;
-
-  const ContactRow = ({ c }: { c: SearchContact }) => (
-    <TouchableOpacity style={styles.cRow} onPress={() => openChat(c)}>
-      <Avatar uri={c.avatar} name={c.name || c.id} size={48} />
-      <Highlight text={c.name || c.id} q={q} style={styles.cName} numberOfLines={1} />
-      {c.stranger ? <View style={styles.tag}><Text style={styles.tagText}>Người lạ</Text></View> : null}
-      <TouchableOpacity style={styles.msgBtn} onPress={() => openChat(c)}><Text style={styles.msgBtnText}>Nhắn tin</Text></TouchableOpacity>
-    </TouchableOpacity>
-  );
+  const nothing = all && !contacts.length && !groups.length && !msgs?.total;
 
   return (
     <View style={styles.root}>
@@ -201,11 +244,11 @@ export function SearchScreen({ route, navigation }: any) {
           </View>
         ) : null}
 
-        {loading && !all ? <ActivityIndicator color={colors.primary} style={{ marginTop: 30 }} /> : null}
-        {nothing ? (
+        {failed ? <Text style={styles.none}>{FAILED}</Text> : null}
+        {nothing && !filter ? (
           <View style={styles.noneWrap}>
             <Ionicons name="search-outline" size={46} color={colors.textLight} />
-            <Text style={styles.none}>Không tìm thấy kết quả cho “{q}”</Text>
+            <Text style={styles.none}>Không tìm thấy kết quả cho “{all.q}”</Text>
             <Text style={styles.hint}>Kiểm tra lại chính tả, hoặc thử từ khoá ngắn hơn.</Text>
           </View>
         ) : null}
@@ -213,7 +256,7 @@ export function SearchScreen({ route, navigation }: any) {
         {!empty && contacts.length ? (
           <View style={styles.section}>
             <Text style={styles.sTitle}>Liên hệ <Text style={styles.sCount}>({contacts.length})</Text></Text>
-            {(showAll.contacts ? contacts : contacts.slice(0, 3)).map((c) => <ContactRow key={c.id} c={c} />)}
+            {(showAll.contacts ? contacts : contacts.slice(0, 3)).map((c) => <ContactRow key={c.id} c={c} q={all!.q} onOpen={openContact} />)}
             {contacts.length > 3 && !showAll.contacts ? <SeeMore onPress={() => setShowAll((s) => ({ ...s, contacts: true }))} /> : null}
           </View>
         ) : null}
@@ -221,7 +264,7 @@ export function SearchScreen({ route, navigation }: any) {
         {!empty && groups.length ? (
           <View style={styles.section}>
             <Text style={styles.sTitle}>Nhóm <Text style={styles.sCount}>({groups.length})</Text></Text>
-            {(showAll.groups ? groups : groups.slice(0, 3)).map((c) => <ContactRow key={c.id} c={c} />)}
+            {(showAll.groups ? groups : groups.slice(0, 3)).map((c) => <ContactRow key={c.id} c={c} q={all!.q} onOpen={openContact} />)}
             {groups.length > 3 && !showAll.groups ? <SeeMore onPress={() => setShowAll((s) => ({ ...s, groups: true }))} /> : null}
           </View>
         ) : null}
@@ -230,26 +273,13 @@ export function SearchScreen({ route, navigation }: any) {
           <View style={styles.section}>
             <Text style={styles.sTitle}>Tin nhắn <Text style={styles.sCount}>({msgs.total > 99 ? '99+' : msgs.total})</Text></Text>
             {chips}
-            {loading ? <ActivityIndicator color={colors.primary} style={{ marginVertical: 8 }} /> : null}
             {msgs.items.map((it, i) => (
               <React.Fragment key={it.thread.id}>
-              {i > 0 ? <View style={styles.rowSep} /> : null}
-              <TouchableOpacity style={styles.row} onPress={() => (it.count > 1 ? openThreadResults(it.thread) : openChat(it.thread, it.message))}>
-                <Avatar uri={it.thread.avatar} name={it.thread.name || it.thread.id} size={48} />
-                <View style={styles.mid}>
-                  <View style={styles.nameRow}>
-                    <Text style={styles.name} numberOfLines={1}>{it.thread.name || it.thread.id}</Text>
-                    <Text style={styles.time}>{when(it.message.ts)}</Text>
-                  </View>
-                  <Highlight text={(it.message.is_self ? 'Bạn: ' : '') + snippetAround(msgText(it.message), q)} q={q} style={styles.snippet} numberOfLines={1} />
-                  {it.count > 1 ? (
-                    <View style={styles.countRow}><Text style={styles.countText}>{it.count > 99 ? '99+' : it.count} kết quả phù hợp</Text><Ionicons name="chevron-forward" size={16} color={colors.textMuted} /></View>
-                  ) : null}
-                </View>
-              </TouchableOpacity>
+                {i > 0 ? <View style={styles.rowSep} /> : null}
+                <HitRow hit={it} q={all!.q} onOpen={openHit} />
               </React.Fragment>
             ))}
-            {!msgs.items.length && !loading ? <Text style={styles.none}>Không có tin nhắn phù hợp</Text> : null}
+            {!msgs.items.length ? <Text style={styles.none}>Không có tin nhắn phù hợp</Text> : null}
             {msgs.items.length < msgs.threads ? <SeeMore loading={more} onPress={loadMore} /> : null}
           </View>
         ) : null}
@@ -270,6 +300,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bgMuted },
   header: { backgroundColor: colors.headerBlue, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingBottom: 10 },
   box: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderRadius: 10, paddingHorizontal: 10, height: 40 },
+  boxIcon: { width: 20, alignItems: 'center' },
   input: { flex: 1, fontSize: 16, color: colors.text, padding: 0 },
   section: { backgroundColor: colors.bg, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6, marginBottom: 8 },
   sHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

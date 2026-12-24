@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
@@ -7,15 +7,14 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { cardShadow, colors } from '../theme';
+import { dots, hm, pad2 as pad, WEEKDAY } from '../format';
 import DatePickerModal from '../components/DatePickerModal';
 import { CalendarResp, IrregularShift, PayStatus } from '../types';
 
-const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const addDays = (date: string, n: number) => { const d = new Date(`${date}T00:00:00`); d.setDate(d.getDate() + n); return iso(d); };
-const WEEKDAY = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
 const dayTitle = (date: string) => { const d = new Date(`${date}T00:00:00`); return `${WEEKDAY[d.getDay()]}, ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
-const money = (n?: number | null) => (n == null ? '' : `${n.toLocaleString('vi-VN')}đ`);
+const money = (n?: number | null) => (n == null ? '' : `${dots(n)}đ`);
 const BOOKED = 'Đã đặt';
 const FREE = 'Trống';
 const PAY_COLOR: Record<PayStatus, string> = { hold: '#F59E0B', deposit: '#0068FF', paid: '#16A34A', cancelled: '#9CA3AF' };
@@ -26,22 +25,30 @@ export function CalendarScreen() {
   const insets = useSafeAreaInsets();
   const [date, setDate] = useState(iso(new Date()));
   const [picking, setPicking] = useState(false);
-  const [data, setData] = useState<CalendarResp | null>(null);
+  const [data, setData] = useState<CalendarResp | null>(null); // 3 ngay: hom truoc, ngay dang xem, hom sau
   const [loading, setLoading] = useState(false);
   const [busyCell, setBusyCell] = useState<string | null>(null);
   const [editing, setEditing] = useState<Partial<IrregularShift> | null>(null);
 
-  const load = useCallback(async (d = date) => {
+  const seq = useRef(0);
+  const hasData = useRef(false);
+  // Tai kem hom truoc + hom sau -> bam sang ngay ben canh la thay ngay, roi lam moi ngam
+  const load = useCallback(async (byUser = false) => {
     if (!api) return;
-    setLoading(true);
-    try { setData(await api.calendar(d, d)); } catch (e: any) { Alert.alert('Không tải được lịch', e.message); } finally { setLoading(false); }
+    const my = ++seq.current;
+    const waiting = byUser || !hasData.current; // nguoi dung dang cho -> quay vong va bao loi; con lai thi im lang
+    if (waiting) setLoading(true);
+    try {
+      const r = await api.calendar(addDays(date, -1), addDays(date, 1));
+      if (my === seq.current) { hasData.current = true; setData(r); }
+    } catch (e: any) { if (waiting) Alert.alert('Không tải được lịch', e.message); } finally { if (waiting) setLoading(false); }
   }, [api, date]);
 
-  useEffect(() => { load(date); }, [date, load]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  // Ai do vua sua lich (tren app hay tren Sheets) / ca bat quy tac -> tai lai ngay dang xem
+  // Ai do vua sua lich (tren app hay tren Sheets) / ca bat quy tac trong 3 ngay dang giu -> tai lai
   useEffect(() => subscribe((ev) => {
-    if ((ev.type === 'calendar_changed' && ev.dates.includes(date)) || (ev.type === 'irregular_changed' && ev.date === date)) load();
+    const held = (d: string) => d >= addDays(date, -1) && d <= addDays(date, 1);
+    if ((ev.type === 'calendar_changed' && ev.dates.some(held)) || (ev.type === 'irregular_changed' && held(ev.date))) load();
   }), [subscribe, date, load]);
 
   const toggleCell = (accountId: string, room: string, slot: number, label: string, cur: string) => {
@@ -59,7 +66,8 @@ export function CalendarScreen() {
     ]);
   };
 
-  const shifts = data?.irregular || [];
+  const known = !!data && date >= data.from && date <= data.to; // nhay xa: chua co so lieu cua ngay nay
+  const shifts = known ? data.irregular.filter((s) => s.date === date) : [];
   const placeName = (id: string) => data?.places.find((p) => p.id === id)?.name || id;
   const canEditShift = (s: IrregularShift) => isAdmin || s.created_by === me?.id;
 
@@ -81,7 +89,7 @@ export function CalendarScreen() {
       </View>
       <DatePickerModal visible={picking} value={date} onPick={setDate} onClose={() => setPicking(false)} />
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load()} />}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(true)} />}>
         <View style={styles.legend}>
           <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#22C55E' }]} /><Text style={styles.legendText}>Trống</Text></View>
           <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} /><Text style={styles.legendText}>Đã đặt</Text></View>
@@ -94,7 +102,7 @@ export function CalendarScreen() {
               <Text style={styles.cardTitle}>{acc.name || acc.id}</Text>
               {acc.calendar.link ? (
                 <Text style={[styles.syncText, acc.calendar.last_error && { color: colors.danger }]} numberOfLines={1}>
-                  {acc.calendar.last_error ? `⚠ ${acc.calendar.last_error}` : acc.calendar.last_sync ? `Sheets ✓ ${new Date(acc.calendar.last_sync).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : 'Đang đồng bộ…'}
+                  {acc.calendar.last_error ? `⚠ ${acc.calendar.last_error}` : acc.calendar.last_sync ? `Sheets ✓ ${hm(acc.calendar.last_sync)}` : 'Đang đồng bộ…'}
                 </Text>
               ) : null}
             </View>
@@ -137,7 +145,7 @@ export function CalendarScreen() {
               <Ionicons name="add" size={18} color="#fff" /><Text style={styles.addText}>Thêm ca</Text>
             </TouchableOpacity>
           </View>
-          {!shifts.length ? <Text style={styles.empty}>Chưa có ca bất quy tắc nào ngày này.</Text> : shifts.map((s) => (
+          {!shifts.length ? <Text style={styles.empty}>{known ? 'Chưa có ca bất quy tắc nào ngày này.' : 'Đang tải…'}</Text> : shifts.map((s) => (
             <TouchableOpacity key={s.id} style={[styles.shift, { borderLeftColor: PAY_COLOR[s.pay_status] }]} onPress={() => (canEditShift(s) ? setEditing(s) : Alert.alert('Chỉ xem', `Ca do ${s.created_by_name || 'người khác'} ghi. Chỉ người ghi hoặc admin được sửa.`))}>
               <View style={styles.shiftTop}>
                 <Text style={styles.shiftTime}>{s.start}–{s.end}{s.overnight ? ' (+1)' : ''}</Text>

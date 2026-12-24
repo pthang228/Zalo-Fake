@@ -4,6 +4,8 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
+import { FileIcon, fileSizeLabel, mediaOf } from '../components/MessageBubble';
+import { dmy } from '../format';
 import { colors } from '../theme';
 import { Message } from '../types';
 
@@ -31,14 +33,16 @@ function Row({ icon, label, danger, onPress }: any) {
 
 export function ThreadInfoScreen({ route, navigation }: any) {
   const { threadId, threadType, name, avatar } = route.params;
-  const { api, activeAccount, isMuted, toggleMute } = useApp();
+  const { api, activeAccountId, isMuted, toggleMute } = useApp();
   const [messages, setMessages] = useState<Message[]>([]);
   const [viewer, setViewer] = useState<string | null>(null);
+  const [files, setFiles] = useState<{ total: number; messages: Message[] } | null>(null);
+  const [fileNote, setFileNote] = useState('Đang tải…');
   const muted = isMuted(threadId);
 
   const onAddFriend = async () => {
     if (threadType !== 'user') return Alert.alert('Nhóm', 'Chỉ kết bạn với người dùng.');
-    try { await api?.sendFriendRequest(activeAccount!.id, { userId: threadId }); Alert.alert('Đã gửi', 'Đã gửi lời mời kết bạn.'); }
+    try { await api?.sendFriendRequest(activeAccountId!, { userId: threadId }); Alert.alert('Đã gửi', 'Đã gửi lời mời kết bạn.'); }
     catch (e: any) { Alert.alert('Lỗi', e.message); }
   };
 
@@ -46,10 +50,18 @@ export function ThreadInfoScreen({ route, navigation }: any) {
 
   useEffect(() => {
     (async () => {
-      if (!api || !activeAccount) return;
-      try { setMessages(await api.listMessages(activeAccount.id, threadId, { limit: 200 })); } catch { /* */ }
+      if (!api || !activeAccountId) return;
+      try { setMessages(await api.listMessages(activeAccountId, threadId, { limit: 200 })); } catch { /* */ }
     })();
-  }, [api, activeAccount, threadId]);
+  }, [api, activeAccountId, threadId]);
+
+  // File cua ca hoi thoai: may chu loc san, moi nhat truoc
+  useEffect(() => {
+    if (!api || !activeAccountId) return;
+    api.searchThread(activeAccountId, threadId, '', { filter: 'file' })
+      .then((r) => { setFiles(r); setFileNote('Chưa có file nào trong hội thoại này'); })
+      .catch(() => setFileNote('Không tải được danh sách file'));
+  }, [api, activeAccountId, threadId]);
 
   const media = useMemo(() => messages.map(mediaUrl).filter(Boolean) as NonNullable<ReturnType<typeof mediaUrl>>[], [messages]);
   const mediaPreview = media.slice(-8).reverse();
@@ -58,7 +70,7 @@ export function ThreadInfoScreen({ route, navigation }: any) {
     Alert.alert('Xóa lịch sử trò chuyện', 'Chỉ xóa trong ZaloFake (không ảnh hưởng Zalo thật). Tiếp tục?', [
       { text: 'Hủy', style: 'cancel' },
       { text: 'Xóa', style: 'destructive', onPress: async () => {
-        try { await api?.clearHistory(activeAccount!.id, threadId); navigation.goBack(); } catch (e: any) { Alert.alert('Lỗi', e.message); }
+        try { await api?.clearHistory(activeAccountId!, threadId); navigation.goBack(); } catch (e: any) { Alert.alert('Lỗi', e.message); }
       } },
     ]);
   };
@@ -106,16 +118,29 @@ export function ThreadInfoScreen({ route, navigation }: any) {
         )}
       </View>
 
-      {/* File / Link (placeholder) */}
+      {/* File */}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>File</Text>
-        <Text style={styles.emptyText}>Chưa có File được chia sẻ trong hội thoại này</Text>
+        {!files?.total ? <Text style={styles.emptyText}>{fileNote}</Text> : files.messages.slice(0, 5).map((m) => {
+          const f = mediaOf(m);
+          return (
+            <TouchableOpacity key={m.id} style={styles.row} disabled={!f.play} onPress={() => Linking.openURL(f.play!).catch(() => {})}>
+              <FileIcon ext={f.ext ?? 'mp4'} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowLabel} numberOfLines={2}>{f.fileName || m.attachments?.title || m.content || 'Tệp đính kèm'}</Text>
+                <Text style={styles.fileMeta}>{[f.ext?.toUpperCase(), fileSizeLabel(f.size), dmy(m.ts)].filter(Boolean).join(' · ')}</Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+        {files && files.total > 5 ? (
+          <Row icon="documents-outline" label={`Xem tất cả ${files.total} file`} onPress={() => navigation.navigate('Search', { threadId, threadName: name, threadType, avatar, filter: 'file' })} />
+        ) : null}
       </View>
 
       {/* Thiet lap */}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Thiết lập</Text>
-        <Row icon="arrow-redo-outline" label="Chuyển tiếp gần đây" onPress={() => navigation.goBack()} />
         <Row icon="trash-outline" label="Xóa lịch sử trò chuyện" danger onPress={onClear} />
       </View>
 
@@ -146,6 +171,7 @@ const styles = StyleSheet.create({
   playBadge: { position: 'absolute', top: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 10, padding: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
   rowLabel: { fontSize: 16, color: colors.text },
+  fileMeta: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
   viewerBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' },
   viewerImg: { width: '100%', height: '80%' },
   viewerClose: { position: 'absolute', top: 50, right: 20 },

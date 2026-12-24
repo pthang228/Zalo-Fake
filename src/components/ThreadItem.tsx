@@ -1,34 +1,34 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableHighlight, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Thread } from '../types';
 import { Avatar } from './Avatar';
 import { colors } from '../theme';
+import { dm, hm, sameDay } from '../format';
 
-function timeLabel(ts: number) {
+export function timeLabel(ts: number, now: number) {
   if (!ts) return '';
-  const d = new Date(ts);
-  const now = new Date();
-  const diff = now.getTime() - d.getTime();
-  const min = Math.floor(diff / 60000);
+  const min = Math.floor((now - ts) / 60000);
   if (min < 1) return 'Vừa xong';
   if (min < 60) return `${min} phút`;
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const yest = new Date(now); yest.setDate(now.getDate() - 1);
-  if (d.toDateString() === yest.toDateString()) return 'Hôm qua';
-  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+  const d = new Date(ts); const day = new Date(now);
+  if (sameDay(d, day)) return hm(ts);
+  day.setDate(day.getDate() - 1);
+  return sameDay(d, day) ? 'Hôm qua' : dm(ts);
 }
 
-export function ThreadItem({ thread, online, muted, cloud, onPress, onLongPress }: { thread: Thread; online?: boolean; muted?: boolean; cloud?: boolean; onPress: () => void; onLongPress?: () => void }) {
+// memo: 1 tin moi chi ve lai dong cua hoi thoai do. Gio (time) do danh sach tinh san vi no doi theo dong ho.
+export const ThreadItem = memo(function ThreadItem({ thread, time, muted, cloud, onPress, onLongPress }: {
+  thread: Thread; time: string; muted: boolean; cloud: boolean; onPress: (t: Thread) => void; onLongPress: (t: Thread) => void;
+}) {
   const hasUnread = thread.unread > 0 && !muted;
   return (
-    <TouchableHighlight underlayColor={colors.separator} onPress={onPress} onLongPress={onLongPress}>
+    <TouchableHighlight underlayColor={colors.separator} onPress={() => onPress(thread)} onLongPress={() => onLongPress(thread)}>
       <View style={styles.row}>
         {cloud && !thread.avatar ? (
           <View style={styles.cloudAvatar}><Ionicons name="cloud" size={28} color="#fff" /></View>
         ) : (
-          <Avatar uri={thread.avatar} name={thread.name || thread.id} size={54} online={online} showPresence={thread.type === 'user' && !cloud} />
+          <Avatar uri={thread.avatar} name={thread.name || thread.id} size={54} />
         )}
         <View style={styles.middle}>
           <View style={styles.nameRow}>
@@ -43,7 +43,7 @@ export function ThreadItem({ thread, online, muted, cloud, onPress, onLongPress 
           </Text>
         </View>
         <View style={styles.right}>
-          <Text style={styles.time}>{timeLabel(thread.last_ts)}</Text>
+          <Text style={styles.time}>{time}</Text>
           {hasUnread ? (
             <View style={styles.badge}>
               <Text style={styles.badgeText}>{thread.unread > 99 ? '99+' : thread.unread}</Text>
@@ -53,7 +53,7 @@ export function ThreadItem({ thread, online, muted, cloud, onPress, onLongPress 
       </View>
     </TouchableHighlight>
   );
-}
+});
 
 const styles = StyleSheet.create({
   cloudAvatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },

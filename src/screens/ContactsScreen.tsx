@@ -1,59 +1,104 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, SectionList, StyleSheet, Text, TouchableHighlight, View, TouchableOpacity } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import React, { memo, useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { ActivityIndicator, RefreshControl, SectionList, StyleSheet, Text, TouchableHighlight, View, TouchableOpacity } from 'react-native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { ZaloHeader } from '../components/ZaloHeader';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
 import { EmptyState } from '../components/EmptyState';
+import { fold } from '../chat/fold';
 import { Contact } from '../types';
 
 type Tab = 'friends' | 'groups';
+type Section = { title: string; data: Contact[] };
+
+// Giu danh ba theo tung Zalo: bam vao tab la co ngay, khong tai lai vai nghin nguoi moi lan. at = luc tai, 0 = da cu
+const cache = new Map<string, { friends: Contact[]; groups: Contact[]; at: number }>();
+const FRESH_MS = 5 * 60000;
+
+const keyOf = (c: Contact) => c.id;
+const renderHeader = ({ section }: { section: Section }) => <Text style={styles.sectionHeader}>{section.title}</Text>;
+
+const ContactRow = memo(function ContactRow({ item, onPress }: { item: Contact; onPress: (c: Contact) => void }) {
+  return (
+    <TouchableHighlight underlayColor={colors.separator} onPress={() => onPress(item)}>
+      <View style={styles.row}>
+        <Avatar uri={item.avatar} name={item.name || item.id} size={48} />
+        <Text style={styles.name}>{item.name || item.id}</Text>
+        <View style={styles.rowActions}>
+          <Ionicons name="call-outline" size={22} color={colors.textMuted} style={{ marginRight: 18 }} />
+          <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
+        </View>
+      </View>
+    </TouchableHighlight>
+  );
+});
 
 export function ContactsScreen({ navigation }: any) {
-  const { api, activeAccount } = useApp();
+  const { api, activeAccountId, subscribe } = useApp();
+  const focused = useIsFocused();
   const [tab, setTab] = useState<Tab>('friends');
-  const [friends, setFriends] = useState<Contact[]>([]);
-  const [groups, setGroups] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const book = activeAccountId ? cache.get(activeAccountId) : undefined;
 
-  const load = useCallback(async () => {
-    if (!api || !activeAccount) return;
+  const load = useCallback(async (fresh = false) => {
+    if (!api || !activeAccountId) return;
     setLoading(true);
     try {
-      const c = await api.getContacts(activeAccount.id);
-      setFriends(c.friends || []);
-      setGroups(c.groups || []);
-    } catch { /* */ } finally { setLoading(false); }
-  }, [api, activeAccount]);
+      const c = await api.getContacts(activeAccountId, fresh);
+      cache.set(activeAccountId, { friends: c.friends || [], groups: c.groups || [], at: Date.now() });
+      redraw();
+    } catch { /* giu danh ba dang co */ } finally { setLoading(false); }
+  }, [api, activeAccountId]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    const c = activeAccountId ? cache.get(activeAccountId) : undefined;
+    if (!c || Date.now() - c.at > FRESH_MS) load();
+  }, [load, activeAccountId]));
 
-  const openChat = (c: Contact) =>
+  // Danh ba vua doi tren may chu -> tai lai neu dang xem, khong thi de lan mo sau
+  useEffect(() => subscribe((ev) => {
+    if (ev.type !== 'contacts_synced' || ev.reason === 'unread_cleared') return;
+    const c = cache.get(ev.accountId);
+    if (c) c.at = 0;
+    if (focused && ev.accountId === activeAccountId) load();
+  }), [subscribe, focused, activeAccountId, load]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    // May chu hoi lai Zalo co the mat vai giay -> vong xoay tat sau toi da 8 giay, danh ba ve sau tu hien
+    await Promise.race([load(true), new Promise((r) => { setTimeout(r, 8000); })]);
+    setRefreshing(false);
+  }, [load]);
+
+  const openChat = useCallback((c: Contact) => {
     navigation.navigate('Chat', { threadId: c.id, threadType: c.type, name: c.name, avatar: c.avatar });
+  }, [navigation]);
+  const renderItem = useCallback(({ item }: { item: Contact }) => <ContactRow item={item} onPress={openChat} />, [openChat]);
 
-  // Nhom ban be theo chu cai dau
-  const friendSections = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = friends.filter((f) => (f.name || '').toLowerCase().includes(q));
-    const map: Record<string, Contact[]> = {};
-    for (const f of list) {
-      const ch = (f.name || '#').trim().charAt(0).toUpperCase();
-      const key = /[A-Z]/i.test(ch) ? ch : '#';
-      (map[key] = map[key] || []).push(f);
+  // Bo dau + xep ten 1 lan khi tai xong, go tim chi con loc
+  const rows = useMemo(() => {
+    const withKey = (list?: Contact[]) => (list ?? []).map((c) => ({ c, key: fold((c.name || '').trim()) }));
+    return { friends: withKey(book?.friends).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)), groups: withKey(book?.groups) };
+  }, [book]);
+
+  const sections = useMemo<Section[]>(() => {
+    const q = fold(query.trim());
+    const hits = rows[tab].filter((r) => r.key.includes(q));
+    if (tab === 'groups') return [{ title: `Nhóm (${hits.length})`, data: hits.map((r) => r.c) }];
+    // Nhom ban be theo chu cai dau (Đạt -> D, Ánh -> A)
+    const map = new Map<string, Contact[]>();
+    for (const { c, key } of hits) {
+      const title = /^[a-z]/.test(key) ? key[0].toUpperCase() : '#';
+      const list = map.get(title);
+      if (list) list.push(c); else map.set(title, [c]);
     }
-    return Object.keys(map).sort().map((k) => ({ title: k, data: map[k].sort((a, b) => (a.name || '').localeCompare(b.name || '')) }));
-  }, [friends, query]);
-
-  const groupSections = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = groups.filter((g) => (g.name || '').toLowerCase().includes(q));
-    return [{ title: `Nhóm (${list.length})`, data: list }];
-  }, [groups, query]);
-
-  const sections = tab === 'friends' ? friendSections : groupSections;
+    return [...map].sort(([a], [b]) => (a < b ? -1 : 1)).map(([title, data]) => ({ title, data }));
+  }, [rows, query, tab]);
 
   return (
     <View style={styles.container}>
@@ -68,26 +113,16 @@ export function ContactsScreen({ navigation }: any) {
         </TouchableOpacity>
       </View>
 
-      {loading && sections.length === 0 ? (
+      {loading && !book ? (
         <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
       ) : (
         <SectionList
           sections={sections}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyOf}
           stickySectionHeadersEnabled
-          renderSectionHeader={({ section }) => <Text style={styles.sectionHeader}>{section.title}</Text>}
-          renderItem={({ item }) => (
-            <TouchableHighlight underlayColor={colors.separator} onPress={() => openChat(item)}>
-              <View style={styles.row}>
-                <Avatar uri={item.avatar} name={item.name || item.id} size={48} />
-                <Text style={styles.name}>{item.name || item.id}</Text>
-                <View style={styles.rowActions}>
-                  <Ionicons name="call-outline" size={22} color={colors.textMuted} style={{ marginRight: 18 }} />
-                  <Ionicons name="videocam-outline" size={22} color={colors.textMuted} />
-                </View>
-              </View>
-            </TouchableHighlight>
-          )}
+          renderSectionHeader={renderHeader}
+          renderItem={renderItem}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={<EmptyState icon={tab === 'friends' ? 'people-outline' : 'people-circle-outline'} title={`Chưa có ${tab === 'friends' ? 'bạn bè' : 'nhóm'}`} sub="Danh bạ tự cập nhật khi Zalo đăng nhập trên máy chủ." />}
           contentContainerStyle={sections.length === 0 && styles.grow}
         />

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
@@ -8,6 +8,7 @@ import { useApp } from '../state/AppContext';
 import { ZaloHeader } from '../components/ZaloHeader';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
+import { dm, dmy, dots, hm, pad2 } from '../format';
 import { AiOnlyBooking, AiReviewStatus, Booking, BookingReport, BookingStatus } from '../types';
 
 // Tong ket dat phong: khach da chot + da chuyen tien trong 1 khung gio, gop nhieu tai khoan.
@@ -27,12 +28,8 @@ const STATUS_COLOR: Record<BookingStatus, string> = {
   paid_full: '#2ECC71', deposit_paid: '#0068FF', proof_sent: '#F5A623', unpaid: '#E4483B',
 };
 
-const pad = (n: number) => String(n).padStart(2, '0');
 const startOfDay = (ts: number) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const fmtDate = (ts: number) => { const d = new Date(ts); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
-const fmtTime = (ts: number) => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
-// toLocaleString khong on dinh tren Hermes -> tu chen dau cham
-const money = (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ`;
+const money = (n: number) => `${dots(n)}đ`;
 // Don chi AI thay -> dang Booking de dung chung the hien thi
 const aiOnlyAsBooking = (a: AiOnlyBooking): Booking => ({
   ...a, slot: null, deposit_requested: null, paid: 0, remaining: null, received_in_range: 0,
@@ -47,8 +44,7 @@ function aiLine(ai: AiReviewStatus | undefined, t: BookingReport['totals'] | und
       ? `🤖 AI đang đọc lại ${ai.done}/${ai.total} cuộc trò chuyện… (tự cập nhật)`
       : '🤖 Đang chờ máy tính chạy "Trình đọc AI" (chưa thấy máy tính kết nối).';
   }
-  const at = ai.finishedAt ? new Date(ai.finishedAt) : null;
-  const when = at ? ` lúc ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}` : '';
+  const when = ai.finishedAt ? ` lúc ${hm(ai.finishedAt)}` : '';
   const extra = t?.ai_only ? ` · AI thấy thêm ${t.ai_only} đơn luật không thấy` : '';
   const err = ai.failed ? ` · ${ai.failed} cuộc đọc lỗi (${ai.error || 'không rõ'})` : '';
   return `🤖 AI đã đọc lại xong${when}${extra}${err}`;
@@ -56,8 +52,8 @@ function aiLine(ai: AiReviewStatus | undefined, t: BookingReport['totals'] | und
 
 const stayDate = (iso: string) => { const [, m, d] = iso.split('-'); return `${d}/${m}`; };
 
-const fmtHm = (min: number) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
-const fmtFull = (ts: number) => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())} ${fmtDate(ts)}`; };
+const fmtHm = (min: number) => `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`;
+const fmtFull = (ts: number) => `${hm(ts)} ${dmy(ts)}`;
 
 // "7:30" | "0730" | "7h30" | "7" | "24" -> phut trong ngay; sai dinh dang -> null
 export function parseHm(s: string): number | null {
@@ -139,6 +135,64 @@ function Chip({ label, active, onPress }: { label: string; active: boolean; onPr
   );
 }
 
+// 1 don. memo: mo rong 1 don khong phai ve lai cac don khac
+const BookingRow = memo(function BookingRow({ b, open, onToggle, onChat, onImage }: {
+  b: Booking; open: boolean; onToggle: (key: string) => void; onChat: (b: Booking) => void; onImage: (url: string) => void;
+}) {
+  const line2 = [b.room && `Phòng ${b.room}`, b.stay_date && stayDate(b.stay_date), [b.slot, b.time_text].filter(Boolean).join(' ')]
+    .filter(Boolean).join(' · ');
+  const line3 = [b.price != null && `Giá ${money(b.price)}`, `Đã nhận ${money(b.paid)}`, b.remaining != null && `Còn ${money(b.remaining)}`]
+    .filter(Boolean).join(' · ');
+  return (
+    <View style={styles.item}>
+      <Pressable onPress={() => onToggle(b.key)} style={styles.itemRow}>
+        <Avatar uri={b.customer_avatar} name={b.customer_name || 'Khách'} size={44} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.itemName} numberOfLines={1}>
+            {b.customer_name || 'Khách'} <Text style={styles.itemAcc}>· {b.account_name}</Text>
+          </Text>
+          {!!line2 && <Text style={styles.itemLine}>{line2}</Text>}
+          <Text style={styles.itemLine}>{line3}</Text>
+          <View style={[styles.badge, { backgroundColor: STATUS_COLOR[b.status] }]}>
+            <Text style={styles.badgeText}>{b.status_label}</Text>
+          </View>
+          {!!b.review?.length && <Text style={styles.reviewText}>⚠ Cần xem lại: {b.review.join('; ')}</Text>}
+        </View>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
+      </Pressable>
+
+      {open && (
+        <View style={styles.evidence}>
+          {b.evidence.map((e, i) => (
+            <View key={i} style={styles.evRow}>
+              {e.ts > 0 && <Text style={styles.evMeta}>{hm(e.ts)} {dm(e.ts)} · {e.is_self ? 'Bạn' : 'Khách'}</Text>}
+              {!!e.text && <Text style={styles.evText}>{e.text}</Text>}
+              {!!e.image && (
+                <Pressable onPress={() => onImage(e.image!)}>
+                  <Image source={{ uri: e.image }} style={styles.evImg} contentFit="cover" />
+                </Pressable>
+              )}
+            </View>
+          ))}
+          {!!b.ai && (
+            <View style={styles.aiBox}>
+              <Text style={styles.aiTitle}>
+                🤖 AI đọc: {b.ai.status_label}{b.ai.price != null ? ` · giá ${money(b.ai.price)}` : ''}{b.ai.confidence ? ` · tin cậy ${b.ai.confidence}` : ''}
+              </Text>
+              {b.ai.evidence.map((x, i) => <Text key={i} style={styles.aiEv}>{x}</Text>)}
+              {!!b.ai.note && <Text style={styles.aiEv}>Ghi chú: {b.ai.note}</Text>}
+            </View>
+          )}
+          <TouchableOpacity style={styles.chatBtn} onPress={() => onChat(b)}>
+            <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.primary} />
+            <Text style={styles.chatText}>Mở chat</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+});
+
 export function ReportScreen({ navigation }: any) {
   const { api, accounts, setActiveAccount } = useApp();
   const [selected, setSelected] = useState<string[]>([]);
@@ -207,10 +261,12 @@ export function ReportScreen({ navigation }: any) {
   };
   const shown = rangeOf(preset, custom);
 
-  const openChat = async (b: Booking) => {
-    await setActiveAccount(b.account_id);
-    navigation.navigate('Chat', { threadId: b.thread_id, threadType: 'user', name: b.customer_name, avatar: b.customer_avatar });
-  };
+  const openThread = useCallback(async (accountId: string, threadId: string, name: string | null, avatar: string | null) => {
+    await setActiveAccount(accountId);
+    navigation.navigate('Chat', { threadId, threadType: 'user', name, avatar });
+  }, [setActiveAccount, navigation]);
+  const openChat = useCallback((b: Booking) => openThread(b.account_id, b.thread_id, b.customer_name, b.customer_avatar), [openThread]);
+  const toggle = useCallback((key: string) => setExpanded((cur) => (cur === key ? null : key)), []);
 
   const list = useMemo(
     () => {
@@ -226,10 +282,6 @@ export function ReportScreen({ navigation }: any) {
   const t = report?.totals;
   const nc = report?.newCustomers;
   const accName = (id: string) => accounts.find((a) => a.id === id)?.display_name || id;
-  const openNew = async (c: { account_id: string; thread_id: string; name: string | null; avatar: string | null }) => {
-    await setActiveAccount(c.account_id);
-    navigation.navigate('Chat', { threadId: c.thread_id, threadType: 'user', name: c.name, avatar: c.avatar });
-  };
   const header = (
     <View>
       <View style={styles.section}>
@@ -249,7 +301,7 @@ export function ReportScreen({ navigation }: any) {
             {([['Từ', 'fromDay', 'fromMin'], ['Đến', 'toDay', 'toMin']] as const).map(([l, dk, mk]) => (
               <View key={l} style={styles.customRow}>
                 <Text style={styles.customLabel}>{l}</Text>
-                <Stepper label={fmtDate(custom[dk])} onPrev={() => shiftDay(dk, -1)} onNext={() => shiftDay(dk, 1)} />
+                <Stepper label={dmy(custom[dk])} onPrev={() => shiftDay(dk, -1)} onNext={() => shiftDay(dk, 1)} />
                 <TimeField value={custom[mk]} onChange={(v) => setMin(mk, v)} />
               </View>
             ))}
@@ -291,7 +343,7 @@ export function ReportScreen({ navigation }: any) {
             {nc.total ? <Text style={styles.ncToggle}>{showNew ? 'Ẩn' : 'Xem'}</Text> : null}
           </TouchableOpacity>
           {showNew && nc.list.map((c) => (
-            <TouchableOpacity key={c.account_id + c.thread_id} style={styles.ncRow} onPress={() => openNew(c)}>
+            <TouchableOpacity key={c.account_id + c.thread_id} style={styles.ncRow} onPress={() => openThread(c.account_id, c.thread_id, c.name, c.avatar)}>
               <Avatar uri={c.avatar} name={c.name || 'Khách'} size={34} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.ncName} numberOfLines={1}>{c.name || 'Khách chưa có tên'}</Text>
@@ -332,61 +384,9 @@ export function ReportScreen({ navigation }: any) {
     </View>
   );
 
-  const renderItem = ({ item: b }: { item: Booking }) => {
-    const line2 = [b.room && `Phòng ${b.room}`, b.stay_date && stayDate(b.stay_date), [b.slot, b.time_text].filter(Boolean).join(' ')]
-      .filter(Boolean).join(' · ');
-    const line3 = [b.price != null && `Giá ${money(b.price)}`, `Đã nhận ${money(b.paid)}`, b.remaining != null && `Còn ${money(b.remaining)}`]
-      .filter(Boolean).join(' · ');
-    const open = expanded === b.key;
-    return (
-      <View style={styles.item}>
-        <Pressable onPress={() => setExpanded(open ? null : b.key)} style={styles.itemRow}>
-          <Avatar uri={b.customer_avatar} name={b.customer_name || 'Khách'} size={44} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.itemName} numberOfLines={1}>
-              {b.customer_name || 'Khách'} <Text style={styles.itemAcc}>· {b.account_name}</Text>
-            </Text>
-            {!!line2 && <Text style={styles.itemLine}>{line2}</Text>}
-            <Text style={styles.itemLine}>{line3}</Text>
-            <View style={[styles.badge, { backgroundColor: STATUS_COLOR[b.status] }]}>
-              <Text style={styles.badgeText}>{b.status_label}</Text>
-            </View>
-            {!!b.review?.length && <Text style={styles.reviewText}>⚠ Cần xem lại: {b.review.join('; ')}</Text>}
-          </View>
-          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
-        </Pressable>
-
-        {open && (
-          <View style={styles.evidence}>
-            {b.evidence.map((e, i) => (
-              <View key={i} style={styles.evRow}>
-                {e.ts > 0 && <Text style={styles.evMeta}>{fmtTime(e.ts)} · {e.is_self ? 'Bạn' : 'Khách'}</Text>}
-                {!!e.text && <Text style={styles.evText}>{e.text}</Text>}
-                {!!e.image && (
-                  <Pressable onPress={() => setViewer(e.image)}>
-                    <Image source={{ uri: e.image }} style={styles.evImg} contentFit="cover" />
-                  </Pressable>
-                )}
-              </View>
-            ))}
-            {!!b.ai && (
-              <View style={styles.aiBox}>
-                <Text style={styles.aiTitle}>
-                  🤖 AI đọc: {b.ai.status_label}{b.ai.price != null ? ` · giá ${money(b.ai.price)}` : ''}{b.ai.confidence ? ` · tin cậy ${b.ai.confidence}` : ''}
-                </Text>
-                {b.ai.evidence.map((x, i) => <Text key={i} style={styles.aiEv}>{x}</Text>)}
-                {!!b.ai.note && <Text style={styles.aiEv}>Ghi chú: {b.ai.note}</Text>}
-              </View>
-            )}
-            <TouchableOpacity style={styles.chatBtn} onPress={() => openChat(b)}>
-              <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.primary} />
-              <Text style={styles.chatText}>Mở chat</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </View>
-    );
-  };
+  const renderItem = useCallback(({ item }: { item: Booking }) => (
+    <BookingRow b={item} open={expanded === item.key} onToggle={toggle} onChat={openChat} onImage={setViewer} />
+  ), [expanded, toggle, openChat]);
 
   return (
     <View style={styles.container}>

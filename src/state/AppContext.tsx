@@ -4,6 +4,7 @@ import { ApiClient } from '../api/client';
 import { WsManager } from '../api/ws';
 import { Account, LiveCall, Me, Settings, WsEvent } from '../types';
 import * as storage from './storage';
+import { forgetThreads, onThreadEvent, setThreadSource } from './threads';
 import { notifyCall, notifyMessage, setupNotifications } from '../notify';
 import { DEFAULT_BACKEND_URL, DEFAULT_API_TOKEN } from '../appConfig';
 import { resolveBackend, withEnteredUrl } from './endpoint';
@@ -17,7 +18,6 @@ interface AppState {
   activeAccountId: string | null;
   activeAccount: Account | null;
   incomingCall: LiveCall | null;   // cuoc goi den dang do chuong (WebRTC qua backend)
-  unreadTotal: number;
   me: Me | null;                  // nguoi dang dung app (chu he thong / admin / nhan vien)
   needsLogin: boolean;            // token het han / bi khoa -> hien man dang nhap
   isAdmin: boolean;
@@ -28,11 +28,10 @@ interface AppState {
 
   configure: (settings: Settings) => Promise<void>;
   disconnect: () => Promise<void>;
-  refreshAccounts: () => Promise<void>;
+  refreshAccounts: () => Promise<Account[]>;
   setActiveAccount: (id: string) => Promise<void>;
   dismissIncomingCall: () => void;
   subscribe: (fn: (ev: WsEvent) => void) => () => void;
-  refreshUnread: () => Promise<void>;
   isMuted: (threadId: string) => boolean;
   toggleMute: (threadId: string) => Promise<void>;
 }
@@ -45,6 +44,9 @@ export function useApp() {
   return v;
 }
 
+// Tai lai ma du lieu y nhu cu -> giu doi tuong cu, de cac man khong phai ve lai / tai lai theo
+const keep = <T,>(next: T) => (cur: T) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next);
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -52,14 +54,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [incomingCall, setIncomingCall] = useState<LiveCall | null>(null);
-  const [unreadTotal, setUnreadTotal] = useState(0);
   const [me, setMe] = useState<Me | null>(null);
   const [needsLogin, setNeedsLogin] = useState(false);
 
   const apiRef = useRef<ApiClient | null>(null);
   const wsRef = useRef<WsManager | null>(null);
   const listenersRef = useRef(new Set<(ev: WsEvent) => void>());
-  const activeIdRef = useRef<string | null>(null);
   const [muted, setMuted] = useState<Set<string>>(new Set());
   const mutedRef = useRef<Set<string>>(new Set());
   mutedRef.current = muted; // giu ref dong bo cho handleWsEvent
@@ -74,56 +74,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try { await storage.saveMuted([...next]); } catch { /* */ }
   }, []);
 
-  // Tinh tong tin chua doc cua tai khoan dang chon (cho badge tab Tin nhan)
-  const refreshUnread = useCallback(async () => {
-    const id = activeIdRef.current;
-    if (!apiRef.current || !id) { setUnreadTotal(0); return; }
-    try {
-      const threads = await apiRef.current.listThreads(id);
-      setUnreadTotal(threads.reduce((s, t) => s + (t.unread || 0), 0));
-    } catch { /* */ }
-  }, []);
-
   const subscribe = useCallback((fn: (ev: WsEvent) => void) => {
     listenersRef.current.add(fn);
     return () => listenersRef.current.delete(fn);
   }, []);
 
-  // Ai dang dung app: token sai / bi khoa / doi mat khau -> ve man dang nhap
-  const refreshMe = useCallback(async () => {
-    if (!apiRef.current) return;
-    try {
-      setMe(await apiRef.current.me());
-      setNeedsLogin(false);
-    } catch (e: any) {
-      if (/unauthorized|401/i.test(String(e?.message))) { setMe(null); setNeedsLogin(true); }
-    }
+  // Dang xuat / token het han: ve man dang nhap, khong de lai ten khach va tin nhan tren may
+  const signedOut = useCallback(() => {
+    apiRef.current = null; // cau tra loi con dang do cua phien cu ve sau se bi bo qua
+    setMe(null); setAccounts([]); setNeedsLogin(true);
+    storage.saveAccounts([]).catch(() => {});
+    forgetThreads();
   }, []);
 
-  const refreshAccounts = useCallback(async () => {
-    if (!apiRef.current) return;
+  // Ai dang dung app: token sai / bi khoa / doi mat khau -> ve man dang nhap
+  const refreshMe = useCallback(async () => {
+    const api = apiRef.current; if (!api) return;
     try {
-      const list = await apiRef.current.listAccounts();
-      setAccounts(list);
-      // Neu chua chon tai khoan, chon cai online dau tien
-      setActiveAccountId((cur) => {
-        if (cur && list.some((a) => a.id === cur)) return cur;
-        const first = list.find((a) => a.online) || list[0];
-        return first ? first.id : null;
-      });
-    } catch (e) {
-      // giu nguyen danh sach cu
+      const me = await api.me();
+      if (api !== apiRef.current) return;
+      setMe(keep<Me | null>(me));
+      setNeedsLogin(false);
+    } catch (e: any) {
+      if (api === apiRef.current && /unauthorized|401/i.test(String(e?.message))) signedOut();
     }
+  }, [signedOut]);
+
+  // Loi mang -> giu danh sach cu, tra ve []
+  const refreshAccounts = useCallback(async () => {
+    const api = apiRef.current;
+    const list = await api?.listAccounts().catch(() => null);
+    if (!list || api !== apiRef.current) return [];
+    setAccounts(keep(list));
+    storage.saveAccounts(list).catch(() => {});
+    // Neu chua chon tai khoan, chon cai online dau tien
+    setActiveAccountId((cur) => {
+      if (cur && list.some((a) => a.id === cur)) return cur;
+      const first = list.find((a) => a.online) || list[0];
+      return first ? first.id : null;
+    });
+    return list;
   }, []);
 
   // Xu ly moi su kien WebSocket o cap toan cuc (thong bao + cuoc goi den)
   const handleWsEvent = useCallback((ev: WsEvent) => {
+    onThreadEvent(ev);
     // Chuyen tiep cho cac man hinh dang lang nghe
     listenersRef.current.forEach((l) => l(ev));
-
-    if (ev.type === 'message' || ev.type === 'history_synced' || ev.type === 'contacts_synced') {
-      refreshUnread();
-    }
 
     if (ev.type === 'message' && !ev.message.is_self && !mutedRef.current.has(ev.message.thread_id)) {
       const name = ev.message.sender_name || 'Tin nhan moi';
@@ -140,23 +137,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notifyMessage('ZaloFake — Cần đăng nhập lại', 'Một tài khoản Zalo đã hết phiên. Admin cần đăng nhập lại (Cá nhân → Đăng nhập).');
       }
     }
-  }, [refreshAccounts, refreshUnread]);
+  }, [refreshAccounts]);
 
   // Mo app (hoac quay lai app / noi lai may chu) khi co nguoi dang goi: WebSocket khong phat lai
   // su kien call_incoming da qua -> hoi may chu cuoc goi dang do chuong cua tung Zalo
   const checkRinging = useCallback(async () => {
     const api = apiRef.current; if (!api) return;
-    try {
-      const list = await api.listAccounts();
-      for (const acc of list) {
-        const call = await api.currentCall(acc.id).catch(() => null);
-        if (call && call.direction === 'incoming' && call.state === 'ringing') {
-          setIncomingCall((cur) => cur ?? call);
-          return;
-        }
-      }
-    } catch { /* may chu chua san sang */ }
-  }, []);
+    const list = await refreshAccounts();
+    const calls = await Promise.all(list.map((a) => api.currentCall(a.id).catch(() => null)));
+    const ringing = calls.find((c) => c && c.direction === 'incoming' && c.state === 'ringing');
+    if (ringing) setIncomingCall((cur) => cur ?? ringing);
+  }, [refreshAccounts]);
 
   const connectWs = useCallback((s: Settings) => {
     wsRef.current?.close();
@@ -176,9 +167,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     apiRef.current = client;
     setApi(client);
     connectWs(s);
-    refreshAccounts();
-    refreshMe();
-  }, [connectWs, refreshAccounts, refreshMe]);
+  }, [connectWs]);
 
   // Chon lai Wi-Fi / tunnel (chay nen, khong chan app). Doi dia chi thi ket noi lai.
   const reResolve = useCallback(async () => {
@@ -186,24 +175,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!cur) return;
     try {
       const next = await resolveBackend(cur);
+      if (settingsRef.current !== cur) return; // vua dang nhap / dang xuat trong luc do
       await storage.saveSettings(next);
-      if (next.baseUrl !== settingsRef.current?.baseUrl) apply(next);
-      else { settingsRef.current = next; setSettings(next); }
+      if (next.baseUrl !== cur.baseUrl) { apply(next); refreshAccounts(); refreshMe(); }
+      else { settingsRef.current = next; setSettings(keep<Settings | null>(next)); }
     } catch { /* giu nguyen */ }
-  }, [apply]);
+  }, [apply, refreshAccounts, refreshMe]);
 
   const configure = useCallback(async (entered: Settings) => {
     const s = withEnteredUrl({ ...settingsRef.current, ...entered });
-    settingsRef.current = s;
     await storage.saveSettings(s);
-    setSettings(s);
-    const client = new ApiClient(s.baseUrl, s.token);
-    apiRef.current = client;
-    setApi(client);
-    connectWs(s);
+    apply(s);
     await refreshAccounts();
     await refreshMe();
-  }, [connectWs, refreshAccounts, refreshMe]);
+  }, [apply, refreshAccounts, refreshMe]);
 
   // Dang nhap bang ten + mat khau (nhan vien / admin) -> luu token phien
   const loginWithPassword = useCallback(async (baseUrl: string, username: string, password: string) => {
@@ -218,25 +203,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const cur = settingsRef.current;
     if (cur) { const s = { ...cur, token: '' }; settingsRef.current = s; setSettings(s); await storage.saveSettings(s); }
     wsRef.current?.close();
-    setMe(null); setAccounts([]); setNeedsLogin(true);
-  }, []);
+    signedOut();
+  }, [signedOut]);
 
   // Ngat: xoa setting da luu roi ket noi lai bang mac dinh (khong ve man Setup nua)
   const disconnect = useCallback(async () => {
     await storage.clearSettings();
-    const s: Settings = { baseUrl: DEFAULT_BACKEND_URL, token: DEFAULT_API_TOKEN };
-    settingsRef.current = s;
-    setSettings(s);
-    const client = new ApiClient(s.baseUrl, s.token);
-    apiRef.current = client;
-    setApi(client);
-    connectWs(s);
+    apply({ baseUrl: DEFAULT_BACKEND_URL, token: DEFAULT_API_TOKEN });
     await refreshAccounts();
-  }, [connectWs, refreshAccounts]);
+  }, [apply, refreshAccounts]);
 
   const setActiveAccount = useCallback(async (id: string) => {
     setActiveAccountId(id);
-    await storage.saveActiveAccount(id);
+    storage.saveActiveAccount(id).catch(() => {});
   }, []);
 
   const dismissIncomingCall = useCallback(() => setIncomingCall(null), []);
@@ -244,48 +223,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Khoi tao: tu dong ket noi backend mac dinh (khong con man Setup bat buoc)
   useEffect(() => {
     let cancelled = false;
+    setupNotifications().catch(() => {});
     (async () => {
-      try { await setupNotifications(); } catch { /* */ }
-      try { setMuted(new Set(await storage.loadMuted())); } catch { /* */ }
-      let saved: Settings | null = null;
-      try { saved = await storage.loadSettings(); } catch { /* */ }
-      try { const active = await storage.loadActiveAccount(); if (active) setActiveAccountId(active); } catch { /* */ }
+      const [mutedIds, saved, active, known] = await Promise.all([
+        storage.loadMuted().catch(() => []),
+        storage.loadSettings().catch(() => null),
+        storage.loadActiveAccount().catch(() => null),
+        storage.loadAccounts().catch(() => []),
+      ]);
+      if (cancelled) return;
+      setMuted(new Set(mutedIds));
+      setAccounts(known); // danh sach lan truoc, may chu tra loi thi thay
+      if (active) setActiveAccountId(active);
       // Dung setting da luu, neu chua co thi dung mac dinh nhung san trong code
       const s: Settings = saved || { baseUrl: DEFAULT_BACKEND_URL, token: DEFAULT_API_TOKEN };
-      settingsRef.current = s;
-      setSettings(s);
-      try {
-        const client = new ApiClient(s.baseUrl, s.token);
-        apiRef.current = client;
-        setApi(client);
-        connectWs(s);
-        // Khong cho backend tra loi moi vao app: backend chet thi fetch treo ~1 phut
-        refreshAccounts();
-        if (!s.token) setNeedsLogin(true); else refreshMe();
-      } catch { /* */ }
-      if (!cancelled) setReady(true);
+      apply(s);
+      // Khong cho backend tra loi moi vao app: backend chet thi fetch treo ~1 phut
+      refreshAccounts();
+      if (!s.token) setNeedsLogin(true); else refreshMe();
+      setReady(true);
       reResolve(); // chay nen: o nha -> Wi-Fi, ra ngoai -> tunnel
     })();
     return () => { cancelled = true; wsRef.current?.close(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Quay lai app (co the da doi mang) -> chon lai dia chi
+  // Quay lai app (co the da doi mang) -> noi lai ngay, chon lai dia chi
   useEffect(() => {
-    const sub = RNAppState.addEventListener('change', (st) => { if (st === 'active') { reResolve(); checkRinging(); } });
+    const sub = RNAppState.addEventListener('change', (st) => {
+      if (st === 'active') { wsRef.current?.wake(); reResolve(); checkRinging(); }
+    });
     return () => sub.remove();
-  }, [reResolve]);
+  }, [reResolve, checkRinging]);
+
+  useEffect(() => { setThreadSource(api, activeAccountId); }, [api, activeAccountId]);
 
   const activeAccount = useMemo(
     () => accounts.find((a) => a.id === activeAccountId) || null,
     [accounts, activeAccountId]
   );
-
-  // Khi doi tai khoan -> cap nhat ref + tinh lai so tin chua doc
-  useEffect(() => {
-    activeIdRef.current = activeAccountId;
-    refreshUnread();
-  }, [activeAccountId, refreshUnread]);
 
   const isAdmin = me?.role === 'owner' || me?.role === 'admin';
   const canSend = useCallback((accountId?: string | null) => {
@@ -293,12 +269,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return !!accountId && me.accounts.some((a) => a.id === accountId && a.can_send);
   }, [me]);
 
-  const value: AppState = {
-    ready, settings, api, wsConnected, accounts, activeAccountId, activeAccount, incomingCall, unreadTotal,
+  // useMemo: khong co gi doi thi cac man dang dung useApp() khong phai ve lai
+  const value = useMemo<AppState>(() => ({
+    ready, settings, api, wsConnected, accounts, activeAccountId, activeAccount, incomingCall,
     me, needsLogin, isAdmin, canSend, loginWithPassword, logout, refreshMe,
-    configure, disconnect, refreshAccounts, setActiveAccount, dismissIncomingCall, subscribe, refreshUnread,
+    configure, disconnect, refreshAccounts, setActiveAccount, dismissIncomingCall, subscribe,
     isMuted, toggleMute,
-  };
+  }), [ready, settings, api, wsConnected, accounts, activeAccountId, activeAccount, incomingCall,
+    me, needsLogin, isAdmin, canSend, loginWithPassword, logout, refreshMe,
+    configure, disconnect, refreshAccounts, setActiveAccount, dismissIncomingCall, subscribe,
+    isMuted, toggleMute]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { colors, avatarPalette } from '../theme';
@@ -18,7 +18,7 @@ function hashColor(seed: string) {
   return avatarPalette[Math.abs(h) % avatarPalette.length];
 }
 
-export function Avatar({
+export const Avatar = memo(function Avatar({
   uri, name, size = 52, online = false, showPresence = false,
 }: { uri?: string | null; name?: string | null; size?: number; online?: boolean; showPresence?: boolean }) {
   const style = { width: size, height: size, borderRadius: size / 2 };
@@ -26,7 +26,7 @@ export function Avatar({
   return (
     <View>
       {uri ? (
-        <Image source={{ uri }} style={[style, styles.img]} contentFit="cover" transition={150} />
+        <Image source={{ uri }} style={[style, styles.img]} contentFit="cover" transition={150} cachePolicy="memory-disk" />
       ) : (
         <View style={[style, styles.fallback, { backgroundColor: hashColor(name || '?') }]}>
           <Text style={[styles.initials, { fontSize: size * 0.4 }]}>{initials(name)}</Text>
@@ -37,7 +37,7 @@ export function Avatar({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   img: { backgroundColor: colors.bgMuted },

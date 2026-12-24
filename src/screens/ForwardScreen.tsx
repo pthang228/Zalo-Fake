@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
@@ -8,7 +8,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
 import { colors } from '../theme';
-import { Thread } from '../types';
+import { fold } from '../chat/fold';
+import { Contact } from '../types';
 
 type Tab = 'recent' | 'group' | 'user';
 const TABS: { key: Tab; label: string }[] = [
@@ -18,8 +19,23 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 const MAX_TARGETS = 50;
 
-// Bo dau de tim "huong" ra "Hương"
-const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+const Separator = () => <View style={styles.sep} />;
+
+// 1 dong. memo: chon 1 nguoi hay go loi nhan khong phai ve lai ca danh sach
+const TargetRow = memo(function TargetRow({ item, on, isCloud, onToggle }: { item: Contact; on: boolean; isCloud: boolean; onToggle: (c: Contact) => void }) {
+  return (
+    <TouchableOpacity style={styles.row} onPress={() => onToggle(item)} activeOpacity={0.6}>
+      <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={on ? colors.primary : colors.textLight} />
+      {isCloud && !item.avatar
+        ? <View style={styles.cloudAvatar}><Ionicons name="cloud" size={24} color="#fff" /></View>
+        : <Avatar uri={item.avatar} name={item.name || item.id} size={46} />}
+      <View style={styles.rowText}>
+        <Text style={styles.name} numberOfLines={1}>{item.name || item.id}</Text>
+        {item.type === 'group' ? <Text style={styles.sub}>Nhóm</Text> : null}
+      </View>
+    </TouchableOpacity>
+  );
+});
 
 // Chuyen tiep kieu Zalo: xem truoc noi dung (ca album), tim + loc hoi thoai, chon nhieu nguoi,
 // hang avatar da chon (bam de bo), them loi nhan roi gui.
@@ -28,11 +44,10 @@ export function ForwardScreen({ route, navigation }: any) {
     msgId?: string; msgIds?: string[]; text?: string; preview?: string; thumbs?: string[];
   };
   const ids = msgIds?.length ? msgIds : msgId ? [msgId] : [];
-  const { api, activeAccount } = useApp();
+  const { api, activeAccountId } = useApp();
   const insets = useSafeAreaInsets();
-  const [threads, setThreads] = useState<Thread[] | null>(null);
-  const [cloud, setCloud] = useState<Thread | null>(null);
-  const [selected, setSelected] = useState<Thread[]>([]);
+  const [loaded, setLoaded] = useState<{ threads: Contact[]; cloud: Contact | null } | null>(null);
+  const [selected, setSelected] = useState<Contact[]>([]);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<Tab>('recent');
   const [note, setNote] = useState('');
@@ -50,36 +65,36 @@ export function ForwardScreen({ route, navigation }: any) {
   }, [navigation, selected.length]);
 
   useEffect(() => {
-    (async () => {
-      if (!api || !activeAccount) return;
-      try {
-        const r = await api.listThreadsWithCloud(activeAccount.id, 2000);
-        setThreads(r.threads); setCloud(r.cloud);
-      } catch { setThreads([]); }
-    })();
-  }, [api, activeAccount]);
+    if (!api || !activeAccountId) return;
+    api.listTargets(activeAccountId).then(setLoaded, () => setLoaded({ threads: [], cloud: null }));
+  }, [api, activeAccountId]);
 
-  const isOn = (t: Thread) => selected.some((s) => s.id === t.id);
-  const toggle = (t: Thread) => setSelected((prev) => {
+  const selectedIds = useMemo(() => new Set(selected.map((s) => s.id)), [selected]);
+  const toggle = useCallback((t: Contact) => setSelected((prev) => {
     if (prev.some((s) => s.id === t.id)) return prev.filter((s) => s.id !== t.id);
     if (prev.length >= MAX_TARGETS) { Alert.alert('Tối đa 50 hội thoại', 'Mỗi lần chuyển tiếp chọn tối đa 50 hội thoại.'); return prev; }
     return [...prev, t];
-  });
+  }), []);
 
+  // Bo dau + xep ten 1 lan khi tai xong (2000 hoi thoai), go tim chi con loc
+  const cloud = loaded?.cloud ?? null;
+  const lists = useMemo(() => {
+    const rows = (loaded?.threads ?? []).filter((t) => t.id !== cloud?.id).map((t) => ({ t, key: fold(t.name || t.id) }));
+    const byName = (type: Contact['type']) => rows.filter((r) => r.t.type === type).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return { recent: rows, group: byName('group'), user: byName('user') };
+  }, [loaded, cloud]);
   const filtered = useMemo(() => {
-    const list = (threads ?? []).filter((t) => (tab === 'recent' || t.type === tab) && t.id !== cloud?.id);
     const q = fold(query.trim());
+    const list = (q ? lists[tab].filter((r) => r.key.includes(q)) : lists[tab]).map((r) => r.t);
     // My Documents ghim dau tab "Gan day"
-    if (!q) return tab === 'recent' ? (cloud ? [cloud, ...list] : list) : [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi'));
-    if (cloud && fold(cloud.name || '').includes(q)) list.unshift(cloud);
-    return list.filter((t) => fold(t.name || t.id).includes(q));
-  }, [threads, query, tab, cloud]);
+    return cloud && (q ? fold(cloud.name || '').includes(q) : tab === 'recent') ? [cloud, ...list] : list;
+  }, [lists, query, tab, cloud]);
 
   const onSend = useCallback(async () => {
-    if (!api || !activeAccount || !selected.length || sending) return;
+    if (!api || !activeAccountId || !selected.length || sending) return;
     setSending(true);
     try {
-      const r = await api.forwardMessage(activeAccount.id, {
+      const r = await api.forwardMessage(activeAccountId, {
         msgIds: ids,
         text,
         note: note.trim() || undefined,
@@ -96,23 +111,11 @@ export function ForwardScreen({ route, navigation }: any) {
     } catch (e: any) {
       Alert.alert('Không chuyển tiếp được', e.message);
     } finally { setSending(false); }
-  }, [api, activeAccount, selected, sending, ids, text, note, navigation]);
+  }, [api, activeAccountId, selected, sending, ids, text, note, navigation]);
 
-  const renderRow = ({ item }: { item: Thread }) => {
-    const on = isOn(item);
-    return (
-      <TouchableOpacity style={styles.row} onPress={() => toggle(item)} activeOpacity={0.6}>
-        <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={on ? colors.primary : colors.textLight} />
-        {item.id === cloud?.id && !item.avatar
-          ? <View style={styles.cloudAvatar}><Ionicons name="cloud" size={24} color="#fff" /></View>
-          : <Avatar uri={item.avatar} name={item.name || item.id} size={46} />}
-        <View style={styles.rowText}>
-          <Text style={styles.name} numberOfLines={1}>{item.name || item.id}</Text>
-          {item.type === 'group' ? <Text style={styles.sub}>Nhóm</Text> : null}
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  const renderRow = useCallback(({ item }: { item: Contact }) => (
+    <TargetRow item={item} on={selectedIds.has(item.id)} isCloud={item.id === cloud?.id} onToggle={toggle} />
+  ), [selectedIds, cloud, toggle]);
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}>
@@ -133,18 +136,17 @@ export function ForwardScreen({ route, navigation }: any) {
         ))}
       </View>
 
-      {threads === null ? (
+      {!loaded ? (
         <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
       ) : (
         <FlatList
           data={filtered}
           keyExtractor={(t) => t.id}
           renderItem={renderRow}
-          extraData={selected}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           initialNumToRender={20}
-          ItemSeparatorComponent={() => <View style={styles.sep} />}
+          ItemSeparatorComponent={Separator}
           ListEmptyComponent={<Text style={styles.empty}>{query ? 'Không tìm thấy' : 'Không có hội thoại'}</Text>}
         />
       )}

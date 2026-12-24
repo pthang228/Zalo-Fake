@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme';
 import { REACTION_OPTIONS } from '../reactions';
+import { hm } from '../format';
 import { Message } from '../types';
 
 export type SheetAction = { key: string; icon: any; label: string; color: string; onPress: () => void; badge?: string };
@@ -28,7 +29,7 @@ export function MessageActionSheet({ message, preview, actions, onClose, onReact
           <View style={[styles.previewWrap, self ? styles.right : styles.left]}>
             <View style={[styles.preview, self ? styles.previewSelf : styles.previewOther]}>
               <Text style={styles.previewText} numberOfLines={6}>{preview || message.content || '[đính kèm]'}</Text>
-              <Text style={styles.previewTime}>{new Date(message.ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</Text>
+              <Text style={styles.previewTime}>{hm(message.ts)}</Text>
             </View>
           </View>
 

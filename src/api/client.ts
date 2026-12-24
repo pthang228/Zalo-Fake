@@ -69,8 +69,9 @@ export class ApiClient {
   syncContacts(id: string) {
     return this.req<{ ok: boolean }>(`/accounts/${id}/sync`, { method: 'POST' });
   }
-  getContacts(id: string) {
-    return this.req<{ friends: Contact[]; groups: Contact[] }>(`/accounts/${id}/contacts`);
+  // fresh: bat may chu hoi lai Zalo (keo xuong de lam moi); binh thuong may chu tra ngay ban dang co
+  getContacts(id: string, fresh = false) {
+    return this.req<{ friends: Contact[]; groups: Contact[] }>(`/accounts/${id}/contacts${fresh ? '?fresh=1' : ''}`);
   }
   fetchHistory(id: string, groupCount = 50) {
     return this.req<{ ok: boolean }>(`/accounts/${id}/history`, {
@@ -98,16 +99,15 @@ export class ApiClient {
   }
 
   // --- threads ---
-  listThreads(accountId: string, limit?: number) {
-    return this.req<{ threads: Thread[] }>(`/accounts/${accountId}/threads${limit ? `?limit=${limit}` : ''}`).then((r) => r.threads);
-  }
   // Danh sach + hoi thoai "My Documents" (backend tu tim, null neu chua co)
-  listThreadsWithCloud(accountId: string, limit?: number) {
-    return this.req<{ threads: Thread[]; cloud?: Thread | null }>(`/accounts/${accountId}/threads${limit ? `?limit=${limit}` : ''}`)
+  listThreads(accountId: string) {
+    return this.req<{ threads: Thread[]; cloud?: Thread | null }>(`/accounts/${accountId}/threads`)
       .then((r) => ({ threads: r.threads, cloud: r.cloud ?? null }));
   }
-  getCloudThread(accountId: string) {
-    return this.listThreadsWithCloud(accountId, 1).then((r) => r.cloud);
+  // De chon nguoi nhan: nhieu hoi thoai nhung chi ten + anh
+  listTargets(accountId: string, limit = 2000) {
+    return this.req<{ threads: Contact[]; cloud?: Contact | null }>(`/accounts/${accountId}/threads?brief=1&limit=${limit}`)
+      .then((r) => ({ threads: r.threads, cloud: r.cloud ?? null }));
   }
   markRead(accountId: string, threadId: string) {
     return this.req<{ ok: boolean }>(`/accounts/${accountId}/threads/${threadId}/read`, { method: 'POST' });
@@ -149,23 +149,19 @@ export class ApiClient {
     return this.req<{ ok: boolean }>(`/accounts/${accountId}/undo`, { method: 'POST', body: JSON.stringify(payload) });
   }
   // Tim kieu Zalo (khong dau): lien he + nhom + tin nhan gom theo hoi thoai
-  searchAll(accountId: string, q: string, opts: { filter?: SearchFilter; offset?: number; limit?: number } = {}) {
+  // signal: huy yeu cau da cu (go tiep / roi man hinh) -> khong chiem cho cua cac man khac
+  searchAll(accountId: string, q: string, opts: { filter?: SearchFilter; offset?: number; limit?: number; signal?: AbortSignal } = {}) {
     const p = new URLSearchParams({ q });
     if (opts.filter) p.set('filter', opts.filter);
     if (opts.offset) p.set('offset', String(opts.offset));
     if (opts.limit) p.set('limit', String(opts.limit));
-    return this.req<SearchAll>(`/accounts/${accountId}/search/all?${p.toString()}`);
+    return this.req<SearchAll>(`/accounts/${accountId}/search/all?${p.toString()}`, { signal: opts.signal });
   }
-  searchThread(accountId: string, threadId: string, q: string, opts: { filter?: SearchFilter; offset?: number } = {}) {
+  searchThread(accountId: string, threadId: string, q: string, opts: { filter?: SearchFilter; offset?: number; signal?: AbortSignal } = {}) {
     const p = new URLSearchParams({ q, threadId });
     if (opts.filter) p.set('filter', opts.filter);
     if (opts.offset) p.set('offset', String(opts.offset));
-    return this.req<{ total: number; messages: Message[] }>(`/accounts/${accountId}/search?${p.toString()}`);
-  }
-  searchMessages(accountId: string, q: string, threadId?: string) {
-    const p = new URLSearchParams({ q });
-    if (threadId) p.set('threadId', threadId);
-    return this.req<{ messages: Message[] }>(`/accounts/${accountId}/search?${p.toString()}`).then((r) => r.messages);
+    return this.req<{ total: number; messages: Message[] }>(`/accounts/${accountId}/search?${p.toString()}`, { signal: opts.signal });
   }
   sendTyping(accountId: string, payload: { threadId: string; threadType: string }) {
     return this.req<{ ok: boolean }>(`/accounts/${accountId}/typing`, { method: 'POST', body: JSON.stringify(payload) });

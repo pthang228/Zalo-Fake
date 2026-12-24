@@ -4,6 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import * as Notifications from 'expo-notifications';
 import { Linking } from 'react-native';
+import { dmy, hm, pad2 } from '../format';
 import { Message } from '../types';
 
 const urlOf = (m: Message): string | null => {
@@ -71,11 +72,10 @@ export function translate(m: Message) {
 }
 
 export function detailText(m: Message, threadName?: string | null) {
-  const d = new Date(m.ts);
   const lines = [
     `Người gửi: ${m.is_self ? 'Bạn (Zalo này)' : m.sender_name || m.sender_id || '—'}`,
     (m as any).sent_by_name ? `Gửi từ app bởi: ${(m as any).sent_by_name}` : '',
-    `Thời gian: ${d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} ${d.toLocaleDateString('vi-VN')}`,
+    `Thời gian: ${hm(m.ts)}:${pad2(new Date(m.ts).getSeconds())} ${dmy(m.ts)}`,
     `Loại: ${m.msg_type || 'văn bản'}`,
     threadName ? `Hội thoại: ${threadName}` : '',
     `Mã tin: ${m.id}`,

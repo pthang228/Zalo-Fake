@@ -175,7 +175,8 @@ export interface BookingReport {
 
 export type WsEvent =
   | { type: 'connected'; ts: number }
-  | { type: 'message'; accountId: string; message: Message }
+  | { type: 'ping' } // may chu gui moi 30 giay, xem api/ws.ts
+  | { type: 'message'; accountId: string; message: Message; thread?: Thread | null } // thread: dong hoi thoai sau khi cap nhat
   | { type: 'history_message'; accountId: string; message: Message }
   | { type: 'history_synced'; accountId: string; count?: number; groupMessagesSaved?: number }
   | { type: 'call'; accountId: string; call: Call }
@@ -183,7 +184,8 @@ export type WsEvent =
   | { type: 'qr'; qrId?: string; image: string }
   | { type: 'qr_success'; account: Account }
   | { type: 'qr_failed'; error: string }
-  | { type: 'contacts_synced'; accountId: string; friends: number; groups: number }
+  | { type: 'contacts_synced'; accountId: string; friends: number; groups: number; reason?: string }
+  | { type: 'thread_read'; accountId: string; threadIds: string[] | null } // da doc (may khac / nhan vien khac); null = tat ca
   | { type: 'reaction'; accountId: string; msgId: string; reactions: Record<string, string[]> }
   | { type: 'recalled'; accountId: string; msgId: string }
   | { type: 'deleted'; accountId: string; threadId: string; msgIds: string[] }

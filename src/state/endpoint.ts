@@ -53,14 +53,25 @@ async function fromBeacon(topic: string): Promise<{ url?: string; lan?: string }
   }
 }
 
+// Thu Wi-Fi va tunnel CUNG LUC (truoc day ra khoi nha phai cho Wi-Fi het 3 giay moi thu tunnel).
+// Van uu tien Wi-Fi: tunnel tra loi truoc thi cho Wi-Fi them 1 giay.
+async function firstAlive(lan?: string, tunnel?: string): Promise<string | undefined> {
+  const viaLan = lan ? alive(lan, 3000) : Promise.resolve(false);
+  const viaTunnel = tunnel ? alive(tunnel, 8000) : Promise.resolve(false);
+  const lanInTime = await Promise.race([
+    viaLan,
+    viaTunnel.then((ok) => (ok ? new Promise<boolean>((r) => { setTimeout(() => r(false), 1000); }) : viaLan)),
+  ]);
+  if (lanInTime) return lan;
+  return (await viaTunnel) ? tunnel : undefined;
+}
+
 export async function resolveBackend(s: Settings): Promise<Settings> {
   let lan = s.lanUrl ?? (!isTunnelUrl(s.baseUrl) ? s.baseUrl : undefined);
   let tunnel = s.tunnelUrl ?? (isTunnelUrl(s.baseUrl) ? s.baseUrl : undefined);
-  let pick: string | undefined;
+  let pick = await firstAlive(lan, tunnel);
   let beacon = s.beacon;
-  if (lan && await alive(lan, 3000)) pick = lan;
-  else if (tunnel && await alive(tunnel, 8000)) pick = tunnel;
-  else if (beacon) {
+  if (!pick && beacon) {
     // Ca Wi-Fi lan tunnel cu deu chet (vd. router cap IP moi, tunnel doi dia chi) -> hoi bang tin
     const fresh = await fromBeacon(beacon);
     if (fresh.lan && fresh.lan !== lan && await alive(fresh.lan, 3000)) { pick = fresh.lan; lan = fresh.lan; }
