@@ -1,12 +1,12 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, Alert, FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
+import { BottomBar, KeyboardRoom } from '../components/KeyboardRoom';
 import { colors } from '../theme';
 import { fold } from '../chat/fold';
 import { Contact } from '../types';
@@ -45,7 +45,6 @@ export function ForwardScreen({ route, navigation }: any) {
   };
   const ids = msgIds?.length ? msgIds : msgId ? [msgId] : [];
   const { api, activeAccountId } = useApp();
-  const insets = useSafeAreaInsets();
   const [loaded, setLoaded] = useState<{ threads: Contact[]; cloud: Contact | null } | null>(null);
   const [selected, setSelected] = useState<Contact[]>([]);
   const [query, setQuery] = useState('');
@@ -118,7 +117,7 @@ export function ForwardScreen({ route, navigation }: any) {
   ), [selectedIds, cloud, toggle]);
 
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}>
+    <KeyboardRoom style={styles.container}>
       <View style={styles.searchBox}>
         <Ionicons name="search" size={18} color={colors.textMuted} />
         <TextInput
@@ -152,7 +151,7 @@ export function ForwardScreen({ route, navigation }: any) {
       )}
 
       {/* Khung duoi: nguoi da chon + noi dung + loi nhan + nut gui */}
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+      <BottomBar style={styles.footer}>
         {selected.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
             {selected.map((t) => (
@@ -193,8 +192,8 @@ export function ForwardScreen({ route, navigation }: any) {
             {sending ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="send" size={20} color="#fff" />}
           </TouchableOpacity>
         </View>
-      </View>
-    </KeyboardAvoidingView>
+      </BottomBar>
+    </KeyboardRoom>
   );
 }
 

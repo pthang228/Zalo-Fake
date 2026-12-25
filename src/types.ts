@@ -56,7 +56,21 @@ export interface Message {
   sent_by_name?: string; // nhan vien da gui tin nay qua ZaloFake
   recalled?: boolean;
   quote?: MessageQuote | null; // tin nay tra loi tin nao
+  // --- Chi co tren may nay: bong bong vua gui tu app, cho ban that tu Zalo (chat/outbox.ts) ---
+  localId?: string;                      // khoa cua dong; giu nguyen khi tin that ve thay -> khong nhay
+  state?: 'sending' | 'sent' | 'failed'; // khong co = tin that. sent: may chu da gui, cho tin that ve
+  at?: number;                           // cho dung trong danh sach (thay cho ts)
+  sentId?: string;                       // id that may chu bao ve
+  out?: Outgoing;                        // de gui lai khi loi
+  error?: string;
 }
+
+// Noi dung gui tu app
+export interface UploadAsset { uri: string; name: string; mime: string; width?: number; height?: number; size?: number }
+export type Outgoing =
+  | { kind: 'text'; text: string; replyTo?: string }
+  | { kind: 'sticker'; sticker: Omit<Sticker, 'url'>; url: string | null }
+  | { kind: 'image' | 'video' | 'file' | 'voice'; asset: UploadAsset };
 
 // Vet noi "tra loi tin" kieu Zalo
 export interface MessageQuote {
@@ -65,9 +79,11 @@ export interface MessageQuote {
 }
 
 // Phim tat gui nhanh (anh+video phong, quy dinh, khuyen mai, bang gia, QR, dia chi)
+export interface Sticker { stickerId: number; cateId: number; type: number; url: string | null }
 export interface ShortcutItem {
   id: string;
-  kind: 'image' | 'video' | 'text' | 'file';
+  kind: 'image' | 'video' | 'text' | 'file' | 'sticker';
+  stickerId?: number; cateId?: number; type?: number; // kind = sticker
   text?: string;
   name?: string;
   url?: string | null;
@@ -190,8 +206,8 @@ export type WsEvent =
   | { type: 'recalled'; accountId: string; msgId: string }
   | { type: 'deleted'; accountId: string; threadId: string; msgIds: string[] }
   | { type: 'typing'; accountId: string; threadId: string }
-  | { type: 'seen'; accountId: string; threadId: string }
-  | { type: 'delivered'; accountId: string; threadId: string }
+  | { type: 'seen'; accountId: string; threadId: string; ts?: number }
+  | { type: 'delivered'; accountId: string; threadId: string; ts?: number }
   | { type: 'calendar_changed'; accountId: string; dates: string[]; source: 'sheet' | 'app'; by?: string }
   | { type: 'irregular_changed'; companyId: string; date: string }
   | { type: 'call_incoming'; accountId: string; call: LiveCall }

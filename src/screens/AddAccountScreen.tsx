@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useApp } from '../state/AppContext';
+import { KeyboardRoom } from '../components/KeyboardRoom';
 import { colors } from '../theme';
 
 type Method = 'cookie' | 'qr';
@@ -91,7 +92,7 @@ export function AddAccountScreen({ navigation }: any) {
   }
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+    <KeyboardRoom style={styles.flex}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.tabs}>
           <TouchableOpacity style={[styles.tab, method === 'cookie' && styles.tabActive]} onPress={() => setMethod('cookie')}>
@@ -150,7 +151,7 @@ export function AddAccountScreen({ navigation }: any) {
           </View>
         )}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }
 

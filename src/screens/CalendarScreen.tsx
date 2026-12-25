@@ -5,6 +5,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import type { ApiClient } from '../api/client';
 import { useApp } from '../state/AppContext';
 import { cardShadow, colors } from '../theme';
 import { dots, hm, pad2 as pad, WEEKDAY } from '../format';
@@ -19,19 +20,27 @@ const BOOKED = 'Đã đặt';
 const FREE = 'Trống';
 const PAY_COLOR: Record<PayStatus, string> = { hold: '#F59E0B', deposit: '#0068FF', paid: '#16A34A', cancelled: '#9CA3AF' };
 
+// Lay san lich hom nay luc app ranh -> bam vao tab la thay ngay. Chi dung cho lan ve dau tien, vao tab van tai ban moi
+let ahead: { api: ApiClient; day: string; at: number; data: CalendarResp } | null = null;
+export async function warmCalendar(api: ApiClient) {
+  const day = iso(new Date());
+  ahead = { api, day, at: Date.now(), data: await api.calendar(addDays(day, -1), addDays(day, 1)) };
+}
+
 // Lich phong theo NGAY: ca co dinh (dong bo Google Sheets) + ca bat quy tac (chung cong ty)
 export function CalendarScreen() {
   const { api, subscribe, me, isAdmin } = useApp();
   const insets = useSafeAreaInsets();
   const [date, setDate] = useState(iso(new Date()));
   const [picking, setPicking] = useState(false);
-  const [data, setData] = useState<CalendarResp | null>(null); // 3 ngay: hom truoc, ngay dang xem, hom sau
+  const [data, setData] = useState<CalendarResp | null>( // 3 ngay: hom truoc, ngay dang xem, hom sau
+    () => (ahead && ahead.api === api && ahead.day === date && Date.now() - ahead.at < 5 * 60000 ? ahead.data : null));
   const [loading, setLoading] = useState(false);
   const [busyCell, setBusyCell] = useState<string | null>(null);
   const [editing, setEditing] = useState<Partial<IrregularShift> | null>(null);
 
   const seq = useRef(0);
-  const hasData = useRef(false);
+  const hasData = useRef(!!data);
   // Tai kem hom truoc + hom sau -> bam sang ngay ben canh la thay ngay, roi lam moi ngam
   const load = useCallback(async (byUser = false) => {
     if (!api) return;
@@ -214,7 +223,8 @@ function ShiftForm({ value, places, payStatus, onClose, onSaved, onCancelled }: 
           <Text style={styles.formTitle}>{v.id ? 'Sửa ca bất quy tắc' : 'Thêm ca bất quy tắc'}</Text>
           <TouchableOpacity onPress={save} disabled={busy}>{busy ? <ActivityIndicator /> : <Text style={[styles.formBtn, { fontWeight: '700' }]}>Lưu</Text>}</TouchableOpacity>
         </View>
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
+        {/* Android: hop Modal khong biet ban phim dang mo -> chua san cho de cuon o cuoi len khoi ban phim */}
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: Platform.OS === 'android' ? 340 : 60 }} keyboardShouldPersistTaps="handled">
           <Text style={styles.fLabel}>Ngày</Text>
           <View style={styles.dateRow}>
             <TouchableOpacity onPress={() => set('date', addDays(v.date!, -1))} hitSlop={8}><Ionicons name="chevron-back" size={22} color={colors.primary} /></TouchableOpacity>

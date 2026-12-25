@@ -1,4 +1,26 @@
-import { Account, AdminUser, LiveCall, SearchAll, SearchFilter, AuditEntry, BookingReport, CalendarResp, CalendarStatus, Call, Company, Contact, IrregularShift, Me, Message, PhoneSyncStatus, Shortcut, Thread } from '../types';
+import { Platform } from 'react-native';
+import { Account, AdminUser, LiveCall, SearchAll, SearchFilter, AuditEntry, BookingReport, CalendarResp, CalendarStatus, Call, Company, Contact, IrregularShift, Me, Message, PhoneSyncStatus, Shortcut, Sticker, Thread } from '../types';
+
+const LOAD_MS = 15000;          // tai tin / danh sach hoi thoai
+const SEND_MS = 20000;          // gui chu, sticker
+const UPLOAD_MS = 15 * 60000;   // gui anh, video, file, ghi am
+const STALL_MS = 40000;         // dang tai len ma dung im qua lau
+
+// Qua `ms` chua xong thi bo: may chu rot mang co the treo yeu cau ca phut ma khong bao loi. 0 = khong gioi han
+async function within<T>(ms: number, run: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+  if (!ms) return run();
+  const c = new AbortController(); let late = false;
+  const t = setTimeout(() => { late = true; c.abort(); }, ms);
+  try { return await run(c.signal); }
+  catch (e) { throw late ? new Error('Máy chủ không trả lời') : e; }
+  finally { clearTimeout(t); }
+}
+
+// 1 tep trong FormData: dien thoai tu doc tep theo uri, trinh duyet thi can noi dung that
+async function addFile(form: FormData, field: string, a: { uri: string; name: string; mime: string }) {
+  if (Platform.OS === 'web') form.append(field, await (await fetch(a.uri)).blob(), a.name);
+  else form.append(field, { uri: a.uri, name: a.name, type: a.mime } as any);
+}
 
 // REST client goi backend ZaloFake. Tao voi baseUrl + token.
 export class ApiClient {
@@ -10,16 +32,19 @@ export class ApiClient {
     this.token = token;
   }
 
-  private async req<T>(path: string, options: RequestInit = {}): Promise<T> {
-    const res = await fetch(`${this.baseUrl}/api${path}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.token}`,
-        ...(options.headers || {}),
-      },
+  private async req<T>(path: string, options: RequestInit = {}, ms = 0): Promise<T> {
+    const [res, text] = await within(ms, async (signal) => {
+      const r = await fetch(`${this.baseUrl}/api${path}`, {
+        ...options,
+        signal: signal ?? options.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.token}`,
+          ...(options.headers || {}),
+        },
+      });
+      return [r, await r.text()] as const;
     });
-    const text = await res.text();
     let data: any = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
     if (!res.ok) {
@@ -101,7 +126,7 @@ export class ApiClient {
   // --- threads ---
   // Danh sach + hoi thoai "My Documents" (backend tu tim, null neu chua co)
   listThreads(accountId: string) {
-    return this.req<{ threads: Thread[]; cloud?: Thread | null }>(`/accounts/${accountId}/threads`)
+    return this.req<{ threads: Thread[]; cloud?: Thread | null }>(`/accounts/${accountId}/threads`, {}, LOAD_MS)
       .then((r) => ({ threads: r.threads, cloud: r.cloud ?? null }));
   }
   // De chon nguoi nhan: nhieu hoi thoai nhung chi ten + anh
@@ -125,7 +150,7 @@ export class ApiClient {
     if (opts.limit) q.set('limit', String(opts.limit));
     if (opts.before) q.set('before', String(opts.before));
     const qs = q.toString() ? `?${q.toString()}` : '';
-    return this.req<{ messages: Message[] }>(`/accounts/${accountId}/threads/${threadId}/messages${qs}`)
+    return this.req<{ messages: Message[] }>(`/accounts/${accountId}/threads/${threadId}/messages${qs}`, {}, LOAD_MS)
       .then((r) => r.messages);
   }
   // Tra ve ca tin nhan + moc da xem/da nhan cua hoi thoai
@@ -133,14 +158,14 @@ export class ApiClient {
     const q = new URLSearchParams();
     if (opts.limit) q.set('limit', String(opts.limit));
     const qs = q.toString() ? `?${q.toString()}` : '';
-    return this.req<{ messages: Message[]; seenTs: number; deliveredTs: number }>(`/accounts/${accountId}/threads/${threadId}/messages${qs}`);
+    return this.req<{ messages: Message[]; seenTs: number; deliveredTs: number }>(`/accounts/${accountId}/threads/${threadId}/messages${qs}`, {}, LOAD_MS);
   }
   sendMessage(accountId: string, payload: { threadId: string; threadType: string; text: string; replyToMsgId?: string }) {
-    // Tin da gui se ve qua WebSocket (selfListen echo), khong tra ve message o day
-    return this.req<{ ok: boolean }>(`/accounts/${accountId}/messages`, {
+    // Tin that ve qua WebSocket (selfListen echo), o day chi co id cua no
+    return this.req<{ ok: boolean; msgIds?: string[] }>(`/accounts/${accountId}/messages`, {
       method: 'POST',
       body: JSON.stringify(payload),
-    });
+    }, SEND_MS);
   }
   reactMessage(accountId: string, payload: { msgId: string; threadId: string; threadType: string; icon: string }) {
     return this.req<{ ok: boolean }>(`/accounts/${accountId}/reaction`, { method: 'POST', body: JSON.stringify(payload) });
@@ -173,32 +198,58 @@ export class ApiClient {
     return this.req<{ ok: boolean }>(`/accounts/${accountId}/friend-request`, { method: 'POST', body: JSON.stringify(payload) });
   }
   searchStickers(accountId: string, q: string) {
-    return this.req<{ stickers: { stickerId: number; cateId: number; type: number; url: string | null }[] }>(`/accounts/${accountId}/stickers?q=${encodeURIComponent(q)}`).then((r) => r.stickers);
+    return this.req<{ stickers: Sticker[] }>(`/accounts/${accountId}/stickers?q=${encodeURIComponent(q)}`).then((r) => r.stickers);
   }
   sendSticker(accountId: string, payload: { stickerId: number; cateId: number; type: number; threadId: string; threadType: string }) {
-    return this.req<{ ok: boolean }>(`/accounts/${accountId}/sticker`, { method: 'POST', body: JSON.stringify(payload) });
+    return this.req<{ ok: boolean; msgIds?: string[] }>(`/accounts/${accountId}/sticker`, { method: 'POST', body: JSON.stringify(payload) }, SEND_MS);
   }
   async sendVoice(accountId: string, opts: { uri: string; name: string; mime: string; threadId: string; threadType: string }): Promise<void> {
     const form = new FormData();
-    form.append('file', { uri: opts.uri, name: opts.name, type: opts.mime } as any);
+    await addFile(form, 'file', opts);
     form.append('threadId', opts.threadId);
     form.append('threadType', opts.threadType);
-    const res = await fetch(`${this.baseUrl}/api/accounts/${accountId}/voice`, {
-      method: 'POST', headers: { Authorization: `Bearer ${this.token}` }, body: form,
+    await this.upload(`/accounts/${accountId}/voice`, form);
+  }
+
+  // XMLHttpRequest vi fetch khong bao duoc da tai len toi dau. KHONG dat Content-Type -> de tu them boundary cho multipart
+  private upload(path: string, form: FormData, onProgress?: (part: number) => void) {
+    return new Promise<any>((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      let idle: any; let sent = false;
+      const end = (error: string | null, data?: any) => { clearTimeout(idle); if (error === null) resolve(data); else reject(new Error(error)); };
+      // Dang tai len ma dung im = rot mang. Tai len xong thi cho may chu chuyen tiep cho Zalo (video dai co the vai phut)
+      const wait = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => { end(sent ? 'Máy chủ không trả lời' : 'Mạng rớt giữa chừng'); x.abort(); }, sent ? UPLOAD_MS : STALL_MS);
+      };
+      x.open('POST', `${this.baseUrl}/api${path}`);
+      x.setRequestHeader('Authorization', `Bearer ${this.token}`);
+      x.timeout = UPLOAD_MS;
+      x.upload.onprogress = (e) => {
+        if (e.total > 0) { sent = e.loaded >= e.total; onProgress?.(Math.min(e.loaded / e.total, 1)); }
+        wait();
+      };
+      x.onload = () => {
+        let data: any = null;
+        try { data = JSON.parse(x.responseText); } catch { /* */ }
+        end(x.status >= 200 && x.status < 300 ? null : data?.error || `HTTP ${x.status}`, data);
+      };
+      x.onerror = () => end('Network request failed');
+      x.ontimeout = () => end('Máy chủ không trả lời');
+      wait();
+      x.send(form);
     });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   }
 
   // Gui NHIEU anh/video trong 1 tin (album, toi da 15/tin - goi tach batch o tren)
   async sendMedia(accountId: string, opts: {
     assets: { uri: string; name: string; mime: string; width?: number; height?: number }[];
     kind: 'image' | 'video' | 'file'; threadId: string; threadType: string; caption?: string;
-  }): Promise<void> {
+  }, onProgress?: (part: number) => void): Promise<void> {
     const form = new FormData();
     const widths: number[] = [], heights: number[] = [];
     for (const a of opts.assets) {
-      form.append('files', { uri: a.uri, name: a.name, type: a.mime } as any);
+      await addFile(form, 'files', a);
       widths.push(a.width || 0);
       heights.push(a.height || 0);
     }
@@ -208,15 +259,7 @@ export class ApiClient {
     form.append('widths', JSON.stringify(widths));
     form.append('heights', JSON.stringify(heights));
     if (opts.caption) form.append('caption', opts.caption);
-    // KHONG dat Content-Type -> de fetch tu them boundary cho multipart
-    const res = await fetch(`${this.baseUrl}/api/accounts/${accountId}/attachment`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${this.token}` },
-      body: form,
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-    // Tin da gui se ve qua WebSocket (selfListen echo)
+    await this.upload(`/accounts/${accountId}/attachment`, form, onProgress); // tin that ve qua WebSocket (selfListen echo)
   }
 
   forwardMessage(accountId: string, payload: { msgId?: string; msgIds?: string[]; text?: string; note?: string; targets: { id: string; type: string }[] }) {
@@ -335,14 +378,14 @@ export class ApiClient {
   deleteShortcut(id: string) {
     return this.req<{ ok: boolean }>(`/shortcuts/${id}`, { method: 'DELETE' });
   }
-  addShortcutItems(id: string, payload: { accountId: string; msgIds?: string[]; text?: string }) {
+  addShortcutItems(id: string, payload: { accountId: string; msgIds?: string[]; text?: string; sticker?: Omit<Sticker, 'url'> }) {
     return this.req<{ shortcut: Shortcut; added: number; skipped: number }>(`/shortcuts/${id}/items`, { method: 'POST', body: JSON.stringify(payload) });
   }
   // Tai 1 anh/video tu may vao phim tat (video kem anh bia de khach thay video, khong phai file)
   async uploadShortcutItem(id: string, a: { uri: string; name: string; mime: string; kind: 'image' | 'video'; width?: number; height?: number; duration?: number; thumbUri?: string | null }) {
     const form = new FormData();
-    form.append('file', { uri: a.uri, name: a.name, type: a.mime } as any);
-    if (a.thumbUri) form.append('thumb', { uri: a.thumbUri, name: 'thumb.jpg', type: 'image/jpeg' } as any);
+    await addFile(form, 'file', a);
+    if (a.thumbUri) await addFile(form, 'thumb', { uri: a.thumbUri, name: 'thumb.jpg', mime: 'image/jpeg' });
     form.append('kind', a.kind);
     if (a.width) form.append('width', String(a.width));
     if (a.height) form.append('height', String(a.height));

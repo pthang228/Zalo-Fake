@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Thread } from '../types';
 import { Avatar } from './Avatar';
 import { colors } from '../theme';
-import { dm, hm, sameDay } from '../format';
+import { dm, hm, preview, sameDay } from '../format';
 
 export function timeLabel(ts: number, now: number) {
   if (!ts) return '';
@@ -39,7 +39,7 @@ export const ThreadItem = memo(function ThreadItem({ thread, time, muted, cloud,
             {muted ? <Ionicons name="notifications-off" size={14} color={colors.textLight} style={{ marginLeft: 4 }} /> : null}
           </View>
           <Text style={[styles.preview, hasUnread && styles.previewUnread]} numberOfLines={1}>
-            {thread.last_message || 'Bắt đầu trò chuyện'}
+            {preview(thread.last_message) || 'Bắt đầu trò chuyện'}
           </Text>
         </View>
         <View style={styles.right}>

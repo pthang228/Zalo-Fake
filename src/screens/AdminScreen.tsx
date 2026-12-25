@@ -6,6 +6,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
+import { KeyboardRoom } from '../components/KeyboardRoom';
 import { colors } from '../theme';
 import { dm, hm, WEEKDAY } from '../format';
 import { AdminUser, AuditEntry, Company } from '../types';
@@ -137,6 +138,7 @@ export function AdminScreen({ navigation, route }: any) {
   const firstLoad = busy && !loaded ? <ActivityIndicator style={{ marginTop: 24 }} color={colors.primary} /> : null;
 
   return (
+    <KeyboardRoom style={{ flex: 1 }}>
     <ScrollView style={styles.root} contentContainerStyle={{ paddingBottom: 60 }} refreshControl={refresh} keyboardShouldPersistTaps="handled">
       {firstLoad}
 
@@ -271,6 +273,7 @@ export function AdminScreen({ navigation, route }: any) {
         </>
       ) : null}
     </ScrollView>
+    </KeyboardRoom>
   );
 }
 
@@ -317,6 +320,7 @@ export function UserEditScreen({ route, navigation }: any) {
   };
 
   return (
+    <KeyboardRoom style={{ flex: 1 }}>
     <ScrollView style={styles.root} contentContainerStyle={{ padding: 14, paddingBottom: 60 }} keyboardShouldPersistTaps="handled">
       <Text style={styles.fLabel}>Tên đăng nhập</Text>
       <TextInput style={[styles.input, u && { color: colors.textMuted }]} value={username} onChangeText={setUsername} editable={!u} autoCapitalize="none" autoCorrect={false} placeholder="vd. lan (chữ thường, số, . _ -)" />
@@ -380,6 +384,7 @@ export function UserEditScreen({ route, navigation }: any) {
         {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>{u ? 'Lưu thay đổi' : 'Tạo tài khoản'}</Text>}
       </TouchableOpacity>
     </ScrollView>
+    </KeyboardRoom>
   );
 }
 

@@ -1,10 +1,14 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { AppState as RNAppState } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { ApiClient } from '../api/client';
 import { WsManager } from '../api/ws';
 import { Account, LiveCall, Me, Settings, WsEvent } from '../types';
 import * as storage from './storage';
-import { forgetThreads, onThreadEvent, setThreadSource } from './threads';
+import { forgetThreads, onThreadEvent, restoreThreads, setThreadSource } from './threads';
+import { forgetChats, isWatched, keepAccounts, keyOf, onChatEvent } from '../chat/store';
+import { preview } from '../format';
+import { setOutboxApi } from '../chat/outbox';
 import { notifyCall, notifyMessage, setupNotifications } from '../notify';
 import { DEFAULT_BACKEND_URL, DEFAULT_API_TOKEN } from '../appConfig';
 import { resolveBackend, withEnteredUrl } from './endpoint';
@@ -81,10 +85,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Dang xuat / token het han: ve man dang nhap, khong de lai ten khach va tin nhan tren may
   const signedOut = useCallback(() => {
-    apiRef.current = null; // cau tra loi con dang do cua phien cu ve sau se bi bo qua
+    apiRef.current = null; setOutboxApi(null); // cau tra loi con dang do cua phien cu ve sau se bi bo qua
     setMe(null); setAccounts([]); setNeedsLogin(true);
     storage.saveAccounts([]).catch(() => {});
-    forgetThreads();
+    forgetThreads(); forgetChats();
   }, []);
 
   // Ai dang dung app: token sai / bi khoa / doi mat khau -> ve man dang nhap
@@ -107,6 +111,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!list || api !== apiRef.current) return [];
     setAccounts(keep(list));
     storage.saveAccounts(list).catch(() => {});
+    keepAccounts(list.map((a) => a.id));
     // Neu chua chon tai khoan, chon cai online dau tien
     setActiveAccountId((cur) => {
       if (cur && list.some((a) => a.id === cur)) return cur;
@@ -118,13 +123,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Xu ly moi su kien WebSocket o cap toan cuc (thong bao + cuoc goi den)
   const handleWsEvent = useCallback((ev: WsEvent) => {
-    onThreadEvent(ev);
+    onChatEvent(ev); onThreadEvent(ev);
     // Chuyen tiep cho cac man hinh dang lang nghe
     listenersRef.current.forEach((l) => l(ev));
 
     if (ev.type === 'message' && !ev.message.is_self && !mutedRef.current.has(ev.message.thread_id)) {
-      const name = ev.message.sender_name || 'Tin nhan moi';
-      notifyMessage(name, ev.message.content || '[dinh kem]');
+      // Dang mo dung hoi thoai do thi thoi, nhu Zalo
+      const reading = RNAppState.currentState === 'active' && isWatched(keyOf(ev.accountId, ev.message.thread_id));
+      if (!reading) notifyMessage(ev.message.sender_name || 'Tin nhắn mới', preview(ev.message.content) || '[Đính kèm]');
     } else if (ev.type === 'call_incoming') {
       setIncomingCall(ev.call);
       notifyCall(ev.call.video ? 'Cuộc gọi video đến' : 'Cuộc gọi thoại đến', `${ev.call.peerName || 'Ai đó'} đang gọi…`);
@@ -165,7 +171,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSettings(s);
     const client = new ApiClient(s.baseUrl, s.token);
     apiRef.current = client;
-    setApi(client);
+    setApi(client); setOutboxApi(client);
     connectWs(s);
   }, [connectWs]);
 
@@ -230,6 +236,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         storage.loadSettings().catch(() => null),
         storage.loadActiveAccount().catch(() => null),
         storage.loadAccounts().catch(() => []),
+        restoreThreads(),
+        // Font icon nap cung luc de icon hien cung man hinh, khong nhay vao sau. Cham thi khong cho
+        Promise.race([Ionicons.loadFont().catch(() => {}), new Promise<void>((r) => { setTimeout(r, 700); })]),
       ]);
       if (cancelled) return;
       setMuted(new Set(mutedIds));
@@ -238,6 +247,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Dung setting da luu, neu chua co thi dung mac dinh nhung san trong code
       const s: Settings = saved || { baseUrl: DEFAULT_BACKEND_URL, token: DEFAULT_API_TOKEN };
       apply(s);
+      setThreadSource(apiRef.current, active);
       // Khong cho backend tra loi moi vao app: backend chet thi fetch treo ~1 phut
       refreshAccounts();
       if (!s.token) setNeedsLogin(true); else refreshMe();
@@ -248,13 +258,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Quay lai app (co the da doi mang) -> noi lai ngay, chon lai dia chi
+  // Quay lai app (co the da doi mang) -> noi lai ngay, chon lai dia chi.
+  // Nam nen qua 5 giay: hoi tin moi luon trong luc dang noi lai, khong cho noi xong moi hoi
   useEffect(() => {
+    let left = 0;
     const sub = RNAppState.addEventListener('change', (st) => {
-      if (st === 'active') { wsRef.current?.wake(); reResolve(); checkRinging(); }
+      if (st === 'background') left = Date.now();
+      if (st !== 'active') return;
+      const stale = left > 0 && Date.now() - left > 5000;
+      left = 0;
+      wsRef.current?.wake(stale);
+      if (stale && apiRef.current) handleWsEvent({ type: 'connected', ts: Date.now() });
+      reResolve(); checkRinging();
     });
     return () => sub.remove();
-  }, [reResolve, checkRinging]);
+  }, [reResolve, checkRinging, handleWsEvent]);
 
   useEffect(() => { setThreadSource(api, activeAccountId); }, [api, activeAccountId]);
 

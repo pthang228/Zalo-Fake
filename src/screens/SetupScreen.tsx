@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useApp } from '../state/AppContext';
 import { ApiClient } from '../api/client';
 import { Ionicons } from '@expo/vector-icons';
+import { KeyboardRoom } from '../components/KeyboardRoom';
 import { cardShadow, colors } from '../theme';
 import { DEFAULT_BACKEND_URL } from '../appConfig';
 
@@ -51,7 +52,7 @@ export function SetupScreen({ navigation }: any) {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+    <KeyboardRoom style={styles.flex}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.hero}>
           <View style={styles.logoCircle}><Ionicons name="chatbubbles" size={38} color={colors.primary} /></View>
@@ -95,7 +96,7 @@ export function SetupScreen({ navigation }: any) {
         </View>
         {mode === 'user' ? <Text style={styles.foot}>Chưa có tài khoản? Nhờ admin công ty tạo cho bạn.</Text> : null}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardRoom>
   );
 }
 

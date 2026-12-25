@@ -4,7 +4,9 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { Avatar } from '../components/Avatar';
-import { FileIcon, fileSizeLabel, mediaOf } from '../components/MessageBubble';
+import { FileIcon, fileSizeLabel } from '../components/MessageBubble';
+import { mediaOf } from '../chat/media';
+import { clearChat, keyOf } from '../chat/store';
 import { dmy } from '../format';
 import { colors } from '../theme';
 import { Message } from '../types';
@@ -70,7 +72,7 @@ export function ThreadInfoScreen({ route, navigation }: any) {
     Alert.alert('Xóa lịch sử trò chuyện', 'Chỉ xóa trong ZaloFake (không ảnh hưởng Zalo thật). Tiếp tục?', [
       { text: 'Hủy', style: 'cancel' },
       { text: 'Xóa', style: 'destructive', onPress: async () => {
-        try { await api?.clearHistory(activeAccountId!, threadId); navigation.goBack(); } catch (e: any) { Alert.alert('Lỗi', e.message); }
+        try { await api?.clearHistory(activeAccountId!, threadId); clearChat(keyOf(activeAccountId!, threadId)); navigation.goBack(); } catch (e: any) { Alert.alert('Lỗi', e.message); }
       } },
     ]);
   };

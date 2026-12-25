@@ -5,6 +5,7 @@ type Listener = (ev: WsEvent) => void;
 // May chu gui 'ping' moi 30 giay. Qua 75 giay khong thay gi = ket noi da chet ma dien thoai khong biet
 // (vd. Wi-Fi cua may chu rot 1 luc) -> phai tu noi lai, khong thi app im lang mai.
 const SILENT_MS = 75000;
+const CONNECT_MS = 8000; // mang rot thi iPhone cho toi 75 giay moi bao loi -> qua 8 giay chua noi duoc thi noi lai tu dau
 
 // Quan ly ket noi WebSocket toi backend, tu dong ket noi lai khi rot.
 export class WsManager {
@@ -17,6 +18,7 @@ export class WsManager {
   private lastSeen = 0;
   private pings = false;    // may chu nay co gui ping khong
   private watchdog: any = null;
+  private slow: any = null;
   onStatusChange?: (connected: boolean) => void;
 
   constructor(baseUrl: string, token: string) {
@@ -31,12 +33,13 @@ export class WsManager {
     this.open();
   }
 
-  // Goi khi app vua mo lai (va moi 20 giay): ket noi da dong / da chet thi noi lai ngay
-  wake() {
+  // Goi khi app vua mo lai (va moi 20 giay): ket noi da dong / da chet thi noi lai ngay.
+  // renew: app vua nam nen 1 luc -> dien thoai co the da cat ket noi ma chua bao -> noi moi luon, khong cho
+  wake(renew = false) {
     if (this.closedByUser) return;
-    const state = this.ws?.readyState;
-    if (state === WebSocket.CONNECTING) return;
-    if (state === WebSocket.OPEN && !(this.pings && Date.now() - this.lastSeen > SILENT_MS)) return;
+    const state = this.ws?.readyState; const quiet = Date.now() - this.lastSeen;
+    if (state === WebSocket.CONNECTING && quiet < CONNECT_MS) return;
+    if (state === WebSocket.OPEN && !renew && !(this.pings && quiet > SILENT_MS)) return;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
     this.open();
   }
@@ -55,6 +58,11 @@ export class WsManager {
     }
     this.ws = ws;
     this.lastSeen = Date.now();
+    clearTimeout(this.slow);
+    this.slow = setTimeout(() => {
+      if (this.ws !== ws || ws.readyState !== WebSocket.CONNECTING) return;
+      this.onStatusChange?.(false); this.failed = true; this.open();
+    }, CONNECT_MS);
 
     ws.onopen = () => { if (this.ws === ws) { this.failed = false; this.lastSeen = Date.now(); this.onStatusChange?.(true); } };
 
@@ -96,7 +104,7 @@ export class WsManager {
   close() {
     this.closedByUser = true;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
-    clearInterval(this.watchdog); this.watchdog = null;
+    clearInterval(this.watchdog); this.watchdog = null; clearTimeout(this.slow);
     try { this.ws?.close(); } catch { /* */ }
     this.ws = null;
   }

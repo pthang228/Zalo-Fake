@@ -6,15 +6,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../state/AppContext';
 import { colors } from '../theme';
 import { Shortcut } from '../types';
+import { readDisk, writeDisk } from '../state/disk';
 
 // "8 ảnh · 1 video · 2 tin"
 export function shortcutSummary(sc: Shortcut) {
-  const n = { image: 0, video: 0, text: 0, file: 0 };
+  const n = { image: 0, video: 0, text: 0, file: 0, sticker: 0 };
   for (const it of sc.items) n[it.kind]++;
-  const parts = [n.image && `${n.image} ảnh`, n.video && `${n.video} video`, n.file && `${n.file} file`, n.text && `${n.text} tin`].filter(Boolean);
+  const parts = [n.image && `${n.image} ảnh`, n.video && `${n.video} video`, n.file && `${n.file} file`, n.text && `${n.text} tin`, n.sticker && `${n.sticker} sticker`].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'Chưa có nội dung';
 }
-export const shortcutCover = (sc: Shortcut) => sc.items.find((it) => it.thumb)?.thumb ?? null;
+// Anh bia: anh / video phu kin o, sticker thi hien tron hinh
+export function shortcutCover(sc: Shortcut) {
+  const it = sc.items.find((x) => x.thumb);
+  return it ? { uri: it.thumb!, fit: it.kind === 'sticker' ? 'contain' as const : 'cover' as const } : null;
+}
 
 // Gom theo nhom, giu thu tu xuat hien
 export function groupShortcuts(list: Shortcut[]) {
@@ -28,12 +33,13 @@ export function groupShortcuts(list: Shortcut[]) {
   return groups;
 }
 
+const SAVED = 'shortcuts.json';
 export function useShortcuts(active: boolean) {
   const { api } = useApp();
-  const [list, setList] = useState<Shortcut[] | null>(null);
+  const [list, setList] = useState<Shortcut[] | null>(() => readDisk(SAVED)); // hien ngay ban lan truoc, may chu tra loi thi thay
   const reload = useCallback(async () => {
     if (!api) return;
-    try { setList(await api.listShortcuts()); } catch { setList((l) => l ?? []); }
+    try { const l = await api.listShortcuts(); setList(l); writeDisk(SAVED, l); } catch { setList((l) => l ?? []); }
   }, [api]);
   useEffect(() => { if (active) reload(); }, [active, reload]);
   return { list, reload };
@@ -44,7 +50,7 @@ function Cover({ sc, size }: { sc: Shortcut; size: number }) {
   const onlyText = !cover && sc.items.length > 0;
   return (
     <View style={[styles.cover, { width: size, height: size }]}>
-      {cover ? <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
+      {cover ? <Image source={{ uri: cover.uri }} style={StyleSheet.absoluteFill} contentFit={cover.fit} cachePolicy="memory-disk" />
         : <Ionicons name={onlyText ? 'chatbubble-ellipses-outline' : 'flash-outline'} size={size * 0.38} color={colors.primary} />}
       {sc.items.some((it) => it.kind === 'video') ? <View style={styles.coverBadge}><Ionicons name="play" size={10} color="#fff" /></View> : null}
     </View>

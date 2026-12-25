@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, View } 
 import { useFocusEffect } from '@react-navigation/native';
 import { useApp } from '../state/AppContext';
 import { markThreadsRead, reloadThreads, useThreads } from '../state/threads';
+import { keepVisible } from '../chat/store';
 import { ThreadItem, timeLabel } from '../components/ThreadItem';
 import { ZaloHeader } from '../components/ZaloHeader';
 import { colors } from '../theme';
@@ -11,6 +12,9 @@ import { Thread } from '../types';
 
 const Separator = () => <View style={styles.sep} />;
 const keyOf = (t: Thread) => t.id;
+// Dung lai o dau thi tai san tin cua cac dong dang thay -> bam vao la co ngay
+const SETTLED = { itemVisiblePercentThreshold: 50, minimumViewTime: 300 };
+const onVisible = ({ viewableItems }: { viewableItems: { key: string }[] }) => keepVisible(viewableItems.map((v) => v.key));
 
 export function ThreadsScreen({ navigation }: any) {
   const { api, activeAccount, activeAccountId, isMuted, isAdmin } = useApp();
@@ -81,6 +85,9 @@ export function ThreadsScreen({ navigation }: any) {
           keyExtractor={keyOf}
           renderItem={renderItem}
           ItemSeparatorComponent={Separator}
+          initialNumToRender={12}
+          onViewableItemsChanged={onVisible}
+          viewabilityConfig={SETTLED}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={
             loaded ? <EmptyState icon="chatbubble-ellipses-outline" title="Chưa có hội thoại" sub="Kéo xuống để đồng bộ, hoặc chờ tin nhắn mới." />

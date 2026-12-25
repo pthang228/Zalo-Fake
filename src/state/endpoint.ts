@@ -54,13 +54,13 @@ async function fromBeacon(topic: string): Promise<{ url?: string; lan?: string }
 }
 
 // Thu Wi-Fi va tunnel CUNG LUC (truoc day ra khoi nha phai cho Wi-Fi het 3 giay moi thu tunnel).
-// Van uu tien Wi-Fi: tunnel tra loi truoc thi cho Wi-Fi them 1 giay.
+// Van uu tien Wi-Fi: tunnel tra loi truoc thi cho Wi-Fi them nua giay (chung Wi-Fi thi may chu tra loi trong vai chuc mili giay).
 async function firstAlive(lan?: string, tunnel?: string): Promise<string | undefined> {
   const viaLan = lan ? alive(lan, 3000) : Promise.resolve(false);
   const viaTunnel = tunnel ? alive(tunnel, 8000) : Promise.resolve(false);
   const lanInTime = await Promise.race([
     viaLan,
-    viaTunnel.then((ok) => (ok ? new Promise<boolean>((r) => { setTimeout(() => r(false), 1000); }) : viaLan)),
+    viaTunnel.then((ok) => (ok ? new Promise<boolean>((r) => { setTimeout(() => r(false), 500); }) : viaLan)),
   ]);
   if (lanInTime) return lan;
   return (await viaTunnel) ? tunnel : undefined;

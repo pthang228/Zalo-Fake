@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ApiClient } from '../api/client';
 import type { Thread, WsEvent } from '../types';
+import { keepAhead, linkNo } from '../chat/store';
 
 // failed: lan tai dau tien khong duoc (chua co gi de hien)
 interface ThreadList { threads: Thread[]; cloud: Thread | null; loaded: boolean; failed?: boolean }
@@ -44,10 +45,11 @@ function saveSoon() {
   }, 5000);
 }
 
-async function restore(mine: Source) {
+// Goi truoc khi ve app -> danh sach lan truoc co ngay tu lan ve dau tien
+export async function restoreThreads() {
   try {
-    const raw = await AsyncStorage.getItem(KEY + mine.id);
-    if (raw && mine === source && !state.loaded) set({ ...JSON.parse(raw), loaded: true });
+    const keys = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith(KEY));
+    for (const [k, raw] of await AsyncStorage.multiGet(keys)) if (raw) cache.set(k.slice(KEY.length), { ...JSON.parse(raw), loaded: true });
   } catch { /* */ }
 }
 
@@ -62,9 +64,7 @@ export function setThreadSource(api: ApiClient | null, id: string | null) {
   if (source?.api === api && source?.id === id) return;
   source = api && id ? { api, id } : null;
   set((id && cache.get(id)) || EMPTY);
-  if (!source) return;
-  if (!state.loaded) restore(source);
-  reloadThreads();
+  if (source) reloadThreads();
 }
 
 const same = (a: Thread, b: Thread) => a.last_ts === b.last_ts && a.unread === b.unread && a.last_message === b.last_message
@@ -79,33 +79,42 @@ function apply(r: { threads: Thread[]; cloud: Thread | null }) {
   if (!unchanged) set({ threads, cloud, loaded: true });
 }
 
-let inflight: { source: Source; promise: Promise<void> } | null = null;
-let again = false; // co thay doi trong luc dang tai -> ket qua sap ve co the da cu, phai hoi lai
+interface Job { source: Source; promise: Promise<void> }
+let job: Job | null = null; // lan tai dang cho
+let changes = 0;            // doi trong luc dang tai -> cau tra loi sap ve co the da cu, phai hoi lai
+let asked = 0; let shown = 0; // so thu tu cau hoi vua gui / cau tra loi dang hien
 
 export function reloadThreads(): Promise<void> {
   if (!source) return Promise.resolve();
-  if (inflight?.source === source) return inflight.promise;
-  const mine = source;
-  const promise = (async () => {
-    try {
-      for (let i = 0; i < 3; i++) {
-        again = false;
-        const r = await mine.api.listThreads(mine.id);
-        if (mine !== source) return;
-        if (!again || !state.loaded || i === 2) apply(r);
-        if (!again) return;
-      }
-    } catch { // mat mang: giu danh sach dang co, noi lai duoc thi tu tai
-      if (mine === source && !state.loaded) set({ ...state, failed: true });
-    } finally {
-      if (inflight?.source === mine) inflight = null;
-    }
-  })();
-  inflight = { source: mine, promise };
-  return promise;
+  if (job?.source === source) return job.promise;
+  const me: Job = { source, promise: Promise.resolve() };
+  job = me;
+  me.promise = run(me).finally(() => { if (job === me) job = null; });
+  return me.promise;
 }
 
-const reloadChanged = () => { again = true; return reloadThreads(); };
+async function run(me: Job) {
+  const mine = me.source;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const no = ++asked; const before = changes; const link = linkNo();
+      const r = await mine.api.listThreads(mine.id);
+      if (mine !== source || no < shown) return;
+      const stale = changes !== before;
+      if (!stale || !state.loaded || i === 2) {
+        shown = no; apply(r);
+        keepAhead(mine.api, mine.id, () => (mine === source ? state.threads : []), link);
+      }
+      if (!stale || job !== me) return;
+    }
+  } catch { // mat mang: giu danh sach dang co, noi lai duoc thi tu tai
+    if (mine === source && job === me && !state.loaded) set({ ...state, failed: true });
+  }
+}
+
+const reloadChanged = () => { changes++; return reloadThreads(); };
+// Vua noi lai may chu / quay lai app: hoi moi ngay, khong cho lan tai dang do (co the dang treo tren ket noi da chet)
+const reloadNow = () => { job = null; return reloadThreads(); };
 let soon: any = null;
 function reloadSoon() {
   soon ??= setTimeout(() => { soon = null; reloadChanged(); }, 400);
@@ -113,23 +122,29 @@ function reloadSoon() {
 
 // ---------- Sua tai cho theo su kien ----------
 function put(t: Thread) {
-  again = true;
+  changes++;
   const threads = state.threads.filter((x) => x.id !== t.id);
   const at = threads.findIndex((x) => x.last_ts <= t.last_ts);
   threads.splice(at < 0 ? threads.length : at, 0, t);
   set({ threads: threads.slice(0, LIMIT), cloud: state.cloud?.id === t.id ? t : state.cloud, loaded: true });
 }
 
+// Vua gui tin tu app: dua hoi thoai len dau ngay, khong cho may chu
+export function touchThread(accId: string, threadId: string, text: string | null) {
+  const t = source?.id === accId ? state.threads.find((x) => x.id === threadId) : undefined;
+  if (t) put({ ...t, last_message: text, last_ts: Math.max(Date.now(), state.threads[0].last_ts) });
+}
+
 export function markThreadsRead(ids: string[] | null) { // null = tat ca
   const hit = (t: Thread) => t.unread > 0 && (!ids || ids.includes(t.id));
   if (!state.threads.some(hit)) return;
-  again = true;
+  changes++;
   const read = (t: Thread) => (hit(t) ? { ...t, unread: 0 } : t);
   set({ ...state, threads: state.threads.map(read), cloud: state.cloud && read(state.cloud) });
 }
 
 export function onThreadEvent(ev: WsEvent) {
-  if (ev.type === 'connected') { reloadChanged(); return; } // vua noi lai: co the da lo su kien
+  if (ev.type === 'connected') { reloadNow(); return; } // co the da lo su kien
   if (!source || !('accountId' in ev) || ev.accountId !== source.id) return;
   switch (ev.type) {
     case 'message':

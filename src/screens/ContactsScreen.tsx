@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../state/AppContext';
 import { ZaloHeader } from '../components/ZaloHeader';
 import { Avatar } from '../components/Avatar';
+import { readDisk, writeDisk } from '../state/disk';
 import { colors } from '../theme';
 import { EmptyState } from '../components/EmptyState';
 import { fold } from '../chat/fold';
@@ -13,9 +14,15 @@ import { Contact } from '../types';
 type Tab = 'friends' | 'groups';
 type Section = { title: string; data: Contact[] };
 
-// Giu danh ba theo tung Zalo: bam vao tab la co ngay, khong tai lai vai nghin nguoi moi lan. at = luc tai, 0 = da cu
-const cache = new Map<string, { friends: Contact[]; groups: Contact[]; at: number }>();
+// Giu danh ba theo tung Zalo (ca tren may): bam vao tab la co ngay, khong tai lai vai nghin nguoi moi lan. at = luc tai, 0 = da cu
+interface Book { friends: Contact[]; groups: Contact[]; at: number }
+const cache = new Map<string, Book>();
 const FRESH_MS = 5 * 60000;
+const fileOf = (accId: string) => `contacts-${accId}.json`;
+function bookOf(accId: string): Book | undefined {
+  if (!cache.has(accId)) { const saved = readDisk<Book>(fileOf(accId)); if (saved) cache.set(accId, saved); }
+  return cache.get(accId);
+}
 
 const keyOf = (c: Contact) => c.id;
 const renderHeader = ({ section }: { section: Section }) => <Text style={styles.sectionHeader}>{section.title}</Text>;
@@ -43,20 +50,22 @@ export function ContactsScreen({ navigation }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const book = activeAccountId ? cache.get(activeAccountId) : undefined;
+  const book = activeAccountId ? bookOf(activeAccountId) : undefined;
 
   const load = useCallback(async (fresh = false) => {
     if (!api || !activeAccountId) return;
     setLoading(true);
     try {
       const c = await api.getContacts(activeAccountId, fresh);
-      cache.set(activeAccountId, { friends: c.friends || [], groups: c.groups || [], at: Date.now() });
+      const next: Book = { friends: c.friends || [], groups: c.groups || [], at: Date.now() };
+      cache.set(activeAccountId, next);
       redraw();
+      setTimeout(() => writeDisk(fileOf(activeAccountId), next), 1000); // ve xong man hinh da
     } catch { /* giu danh ba dang co */ } finally { setLoading(false); }
   }, [api, activeAccountId]);
 
   useFocusEffect(useCallback(() => {
-    const c = activeAccountId ? cache.get(activeAccountId) : undefined;
+    const c = activeAccountId ? bookOf(activeAccountId) : undefined;
     if (!c || Date.now() - c.at > FRESH_MS) load();
   }, [load, activeAccountId]));
 

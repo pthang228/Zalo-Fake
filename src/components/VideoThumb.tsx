@@ -42,7 +42,7 @@ export function VideoThumb({ url, style }: { url: string | null; style?: any }) 
     return () => { const i = waiting.indexOf(job); if (i >= 0) waiting.splice(i, 1); };
   }, [url]);
 
-  if (thumb) return <Image source={{ uri: thumb }} style={style} contentFit="cover" transition={150} />;
+  if (thumb) return <Image source={{ uri: thumb }} style={style} contentFit="cover" />;
   return <View style={[style, styles.dark]} />;
 }
 

@@ -15,3 +15,10 @@ export function dm(ts: number) { // 24/12
 }
 export const dmy = (ts: number) => `${dm(ts)}/${new Date(ts).getFullYear()}`; // 24/12/2026
 export const dots = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234.567
+
+// Anh / video / ghi am khong kem chu: may chu chi co link cua Zalo -> hien chu nhu Zalo. Link khach gui thi giu nguyen
+export function preview(text: string | null): string | null {
+  const host = /^https?:\/\/([\w.-]+)\/\S*$/.exec(text ?? '')?.[1];
+  if (!host || !/\.(zdn\.vn|zadn\.vn|dlmd\.me|dlfl\.vn)$/.test(host)) return text;
+  return host.endsWith('dlmd.me') ? '[Video]' : /voice|dlfl/.test(host) ? '[Tin nhắn thoại]' : '[Hình ảnh]';
+}

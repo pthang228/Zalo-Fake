@@ -1,29 +1,34 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { ApiClient } from '../api/client';
 import { useApp } from '../state/AppContext';
 import { getThreads, markThreadsRead, reloadThreads, useCloudThread } from '../state/threads';
 import { MessageBubble } from '../components/MessageBubble';
-import { AlbumBubble, imgOf } from '../components/AlbumBubble';
+import { AlbumBubble, fullOf, imgOf } from '../components/AlbumBubble';
 import { Composer } from '../components/Composer';
-import { ImageViewer, ViewImage } from '../components/ImageViewer';
+import { KeyboardRoom } from '../components/KeyboardRoom';
+import { ImageViewer, Viewing } from '../components/ImageViewer';
 import { MessageActionSheet, SheetAction } from '../components/MessageActionSheet';
 import { copyMessages, detailText, hasRealText, loadHidden, loadPins, Pin, remindAt, saveHidden, savePins, speak, textOf, translate } from '../chat/messageTools';
-import { addMessages, buildRows, getSnapshot, mergeLatest, PAGE, patchMessage, Row, rowMessages, saveSnapshot } from '../chat/messageList';
+import { buildRows, Row, rowMessages } from '../chat/messageList';
+import { mediaOf } from '../chat/media';
+import { addOlder, keyOf, loadChat, loadOlder, patchAll, removeLocal, useChat } from '../chat/store';
+import { quoteOf, resend, sendNow } from '../chat/outbox';
+import { REACTION_OPTIONS } from '../reactions';
 import { ShortcutPanel, ShortcutPicker } from '../components/Shortcuts';
 import { StickerPicker } from '../components/StickerPicker';
 import { VideoViewer } from '../components/VideoViewer';
 import { colors } from '../theme';
-import { hm } from '../format';
+import { hm, preview } from '../format';
 import { useStable } from '../useStable';
-import { Message, MessageQuote, Shortcut } from '../types';
+import { Message, MessageQuote, Outgoing, Shortcut } from '../types';
 
 interface RowActions {
   toggleStatus: (m: Message) => void; menu: (m: Message, album: Message[] | null) => void; select: (ids: string[]) => void;
-  image: (img: ViewImage) => void; video: (url: string) => void;
-  heart: (m: Message) => void; forward: (items: Message[]) => void; quote: (q: MessageQuote) => void;
+  image: (m: Message) => void; video: (url: string) => void;
+  heart: (m: Message) => void; forward: (items: Message[]) => void; quote: (q: MessageQuote) => void; failed: (items: Message[]) => void;
 }
 
 // 1 dong (tin hoac album). memo: go phim, tin moi, doi phuong dang soan... khong lam cac dong khac phai ve lai
@@ -37,7 +42,7 @@ const ChatRow = memo(function ChatRow({ row, status, flash, checked, act }: {
         <>
           {row.showSender && row.items[0].sender_name ? <Text style={styles.albumSender}>{row.items[0].sender_name}</Text> : null}
           <AlbumBubble items={row.items} self={row.items[0].is_self} onOpenImage={act.image}
-            onLongPress={(m) => act.menu(m, row.items)} onForward={() => act.forward(row.items)} />
+            onLongPress={(m) => act.menu(m, row.items)} onForward={() => act.forward(row.items)} onFailed={() => act.failed(row.items)} />
         </>
       ) : (
         <MessageBubble
@@ -60,16 +65,21 @@ const ChatRow = memo(function ChatRow({ row, status, flash, checked, act }: {
       ) : null}
     </>
   );
-  const body = flash ? <View style={styles.flash}>{inner}</View> : inner;
+  const body = <View style={flash && styles.flash}>{inner}</View>; // phai co View: o cua danh sach dao nguoc xep con tu duoi len
   if (checked === null) return body;
   return (
-    <TouchableOpacity activeOpacity={0.7} onPress={() => act.select(rowMessages(row).map((m) => m.id))} style={[styles.selRow, checked && styles.selRowOn]}>
+    <TouchableOpacity activeOpacity={0.7} onPress={() => act.select(rowMessages(row).filter((m) => !m.state).map((m) => m.id))} style={[styles.selRow, checked && styles.selRowOn]}>
       <Ionicons name={checked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={checked ? colors.primary : colors.textLight} style={styles.selIcon} />
       <View style={{ flex: 1 }} pointerEvents="none">{body}</View>
     </TouchableOpacity>
   );
 });
-const keyOf = (r: Row) => r.id;
+const rowId = (r: Row) => r.id;
+const indexOf = (list: Row[], msgId: string) => list.findIndex((r) => rowMessages(r).some((m) => m.id === msgId));
+
+// Tin moi toi: dang o cuoi thi truot xuong theo, dang doc tin cu thi dung yen
+const FOLLOW = { minIndexForVisible: 0, autoscrollToTopThreshold: 120 };
+const STAY = { minIndexForVisible: 0 };
 
 // key: doi Zalo / hoi thoai = man moi hoan toan, khong lan tin cua hoi thoai truoc
 export function ChatScreen({ route, navigation }: any) {
@@ -82,27 +92,21 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
   const { threadId, threadType, name, avatar, focusMsgId, focusTs } = route.params;
   const { subscribe, canSend, isAdmin } = useApp();
   const insets = useSafeAreaInsets();
-  // Vua mo hoi thoai nay luc nay -> hien ngay tin cu trong luc cho may chu. Di tim 1 tin cu the thi khong dung (co the thieu khuc giua)
-  const snapshotKey = `${accId}:${threadId}`;
-  const [snapshot] = useState(() => (focusMsgId ? undefined : getSnapshot(snapshotKey)));
-  const [messages, setMessages] = useState<Message[]>(snapshot?.messages ?? []);
-  const [loadingOlder, setLoadingOlder] = useState(false);
+  const key = keyOf(accId, threadId);
+  const { messages, seenTs, deliveredTs } = useChat(key); // co ngay ban luu tren may, may chu tra loi thi gop vao
+  const [loaded, setLoaded] = useState(false);
+  const [opening, setOpening] = useState(!!focusMsgId); // dang toi 1 tin cu: che danh sach toi khi dung cho, khong thay no chay
+  const [older, setOlder] = useState<'loading' | 'failed' | null>(null);
   const [actionTarget, setActionTarget] = useState<Message | null>(null);
   const [actionAlbum, setActionAlbum] = useState<Message[] | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [peerTyping, setPeerTyping] = useState(false);
-  // Moc thoi gian da xem / da nhan: tin nao co ts <= moc thi coi la da xem/nhan
-  const [seenUpToTs, setSeenUpToTs] = useState(snapshot?.seenTs ?? 0);
-  const [deliveredUpToTs, setDeliveredUpToTs] = useState(snapshot?.deliveredTs ?? 0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showStickers, setShowStickers] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [image, setImage] = useState<ViewImage | null>(null);
+  const [viewing, setViewing] = useState<Viewing | null>(null); // dang xem anh toan man hinh
   const listRef = useRef<FlatList>(null);
-  const jumping = useRef(!!focusMsgId); // dang xem tin cu (nhay toi tin ghim / cuon len) -> khong tu cuon xuong cuoi
   const typingTimer = useRef<any>(null);
-  // Khong dung FlatList.scrollToEnd: no tinh theo chieu cao uoc chung, dong chua do xong thi dung o giua chung
-  const toEnd = () => (listRef.current?.getNativeScrollRef() as any)?.scrollToEnd({ animated: false });
 
   // Da doc (so chua doc) + "da xem" gui cho doi phuong
   const markSeen = useCallback(() => {
@@ -116,79 +120,32 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
     seenTimer.current ??= setTimeout(() => { seenTimer.current = null; markSeen(); }, 300);
   }, [markSeen]);
 
-  const arrivedAt = useRef(new Map<string, number>()); // id tin -> luc no toi qua WebSocket
-  const shownLoad = useRef(0);
-  const noMoreOlder = useRef(false);
   const load = useCallback(async () => {
-    const start = Date.now();
-    try {
-      const res = await api.loadThread(accId, threadId, { limit: PAGE });
-      if (start < shownLoad.current) return; // lan tai sau da ve truoc
-      shownLoad.current = start;
-      noMoreOlder.current = false;
-      // Tin toi sau luc hoi may chu thi chua co trong cau tra loi -> giu lai
-      setMessages((prev) => mergeLatest(prev, res.messages, (id) => (arrivedAt.current.get(id) ?? 0) >= start));
-      setSeenUpToTs(res.seenTs || 0);
-      setDeliveredUpToTs(res.deliveredTs || 0);
-      markSeen();
-    } catch { /* mat mang: giu tin dang co, noi lai duoc thi tai lai */ }
+    try { await loadChat(api, accId, threadId); setLoaded(true); markSeen(); }
+    catch { setOpening(false); /* mat mang: giu tin dang co, noi lai duoc thi tai lai */ }
   }, [api, accId, threadId, markSeen]);
-
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    if (messages.length) saveSnapshot(snapshotKey, { messages, seenTs: seenUpToTs, deliveredTs: deliveredUpToTs });
-  }, [snapshotKey, messages, seenUpToTs, deliveredUpToTs]);
+  useEffect(() => { markThreadsRead([threadId]); load(); }, [threadId, load]);
 
   useEffect(() => subscribe((ev) => {
     if (ev.type === 'connected') { load(); return; }
     if (!('accountId' in ev) || ev.accountId !== accId) return;
-    switch (ev.type) {
-      case 'history_synced': load(); break;
-      case 'message': case 'history_message':
-        if (ev.message.thread_id !== threadId) break;
-        arrivedAt.current.set(ev.message.id, Date.now());
-        setMessages((prev) => addMessages(prev, [ev.message]));
-        if (!ev.message.is_self) { markSeenSoon(); setPeerTyping(false); }
-        break;
-      case 'reaction': setMessages((prev) => patchMessage(prev, ev.msgId, { reactions: ev.reactions })); break;
-      case 'recalled': setMessages((prev) => patchMessage(prev, ev.msgId, { msg_type: 'recalled', content: 'Tin đã được thu hồi', attachments: null })); break;
-      case 'deleted': // Xoa tin phia minh (tu Zalo dien thoai/PC) -> go khoi man hinh nhu Zalo
-        setMessages((prev) => (prev.some((m) => ev.msgIds.includes(m.id)) ? prev.filter((m) => !ev.msgIds.includes(m.id)) : prev));
-        break;
-      case 'typing':
-        if (ev.threadId !== threadId) break;
-        setPeerTyping(true);
-        clearTimeout(typingTimer.current);
-        typingTimer.current = setTimeout(() => setPeerTyping(false), 4000);
-        break;
-      case 'seen': if (ev.threadId === threadId) setSeenUpToTs(Date.now()); break;
-      case 'delivered': if (ev.threadId === threadId) setDeliveredUpToTs(Date.now()); break;
+    if (ev.type === 'history_synced') load();
+    else if ((ev.type === 'message' || ev.type === 'history_message') && ev.message.thread_id === threadId && !ev.message.is_self) {
+      markSeenSoon(); setPeerTyping(false);
+    } else if (ev.type === 'typing' && ev.threadId === threadId) {
+      setPeerTyping(true);
+      clearTimeout(typingTimer.current);
+      typingTimer.current = setTimeout(() => setPeerTyping(false), 4000);
     }
   }), [subscribe, accId, threadId, load, markSeenSoon]);
 
-  // Tu tai tin cu khi cuon gan dau (khong can nut). Het tin thi dung.
-  const olderBusy = useRef(false);
-  const scrollY = useRef(0);
-  const contentH = useRef(0);
-  const keepFrom = useRef<{ y: number; h: number } | null>(null); // web: giu nguyen cho dang doc khi chen tin cu len tren
-  const armed = useRef(false); // chi tu tai sau khi danh sach da cuon xuong cuoi (tranh tai luc vua mo)
-  const loadOlder = useCallback(async () => {
-    if (olderBusy.current || noMoreOlder.current || messages.length < 30) return;
-    olderBusy.current = true;
-    setLoadingOlder(true);
-    try {
-      const older = await api.listMessages(accId, threadId, { limit: PAGE, before: messages[0].ts });
-      if (older.length < PAGE) noMoreOlder.current = true;
-      if (Platform.OS === 'web' && older.length) keepFrom.current = { y: scrollY.current, h: contentH.current };
-      setMessages((prev) => addMessages(prev, older));
-    } catch { /* */ } finally { olderBusy.current = false; setLoadingOlder(false); }
-  }, [messages, api, accId, threadId]);
-  // Tai xong ma van dang o sat dau (khong con su kien cuon de goi lai) -> tai tiep
-  useEffect(() => {
-    if (loadingOlder || !armed.current || noMoreOlder.current || scrollY.current >= 400) return;
-    const t = setTimeout(() => { if (scrollY.current < 400) loadOlder(); }, 300);
-    return () => clearTimeout(t);
-  }, [loadingOlder, loadOlder]);
+  // Tu tai tin cu khi cuon gan toi (khong can nut). Het tin thi thoi.
+  const pullOlder = () => {
+    const job = opening ? null : loadOlder(api, accId, threadId);
+    if (!job) return;
+    setOlder('loading');
+    job.then(() => setOlder(null), () => setOlder('failed'));
+  };
 
   const openZalo = async () => {
     try { await Linking.openURL('zalo://'); }
@@ -202,19 +159,38 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
     navigation.navigate('Call', { accountId: accId, direction: 'out', threadId, name, avatar, video: kind === 'video' });
   };
 
-  const onSelectSticker = async (s: { stickerId: number; cateId: number; type: number }) => {
-    try { await api.sendSticker(accId, { ...s, threadId, threadType }); }
-    catch (e: any) { Alert.alert('Lỗi', e.message); }
-  };
+  // --- Gui: bong bong hien ngay, viec gui chay ngam ---
+  const to = { accId, threadId, threadType };
+  const send = useStable((items: Outgoing[]) => {
+    const [first] = items;
+    const reply = first.kind === 'text' ? replyTo : null;
+    sendNow(to, first.kind === 'text' && reply ? [{ ...first, replyTo: reply.id }] : items, reply && quoteOf(reply, imgOf(reply)));
+    if (reply) setReplyTo(null);
+    setTimeout(toNewest, 0);
+  });
+  const askResend = useStable((items: Message[]) => {
+    const failed = items.filter((m) => m.state === 'failed');
+    if (!failed.length || !canSend(accId)) return;
+    Alert.alert('Chưa gửi được', failed[0].error || 'Mất mạng giữa chừng', [
+      { text: 'Đóng', style: 'cancel' },
+      { text: 'Xoá', style: 'destructive', onPress: () => failed.forEach((m) => removeLocal(key, m.localId!)) },
+      { text: 'Gửi lại', onPress: () => resend(to, failed) },
+    ]);
+  });
 
   // --- Hanh dong tren tin (long-press) ---
   const closeSheet = () => { setActionTarget(null); setActionAlbum(null); };
   const react = async (m: Message, icon: string) => {
+    if (m.state) return;
+    // Hien ngay, loi thi tra lai nhu cu
+    const value = REACTION_OPTIONS.find((r) => r.name === icon)!.value; const before = m.reactions;
+    patchAll(accId, m.id, { reactions: { ...before, [value]: [...new Set([...(before?.[value] ?? []), accId])] } });
     try { await api.reactMessage(accId, { msgId: m.id, threadId, threadType, icon }); }
-    catch (e: any) { Alert.alert('Lỗi', e.message); }
+    catch (e: any) { patchAll(accId, m.id, { reactions: before }); Alert.alert('Lỗi', e.message); }
   };
-  const openForward = (items: Message[]) => {
-    const m = items[0];
+  const openForward = (all: Message[]) => {
+    const items = all.filter((x) => !x.state); const m = items[0];
+    if (!m) return;
     const mt = (m.msg_type || '').toLowerCase();
     const preview = items.length > 1 ? `🖼️ ${items.length} ảnh`
       : mt.includes('video') ? '🎥 Video' : (mt.includes('photo') || mt.includes('image')) ? '🖼️ Hình ảnh' : m.content;
@@ -322,6 +298,7 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
     const t = (m.msg_type || '').toLowerCase();
     if (t.includes('video')) return '🎥 Video';
     if (t.includes('photo') || t.includes('image')) return '🖼️ Hình ảnh';
+    if (t.includes('sticker')) return 'Sticker';
     return textOf(m) || '[đính kèm]';
   };
   const sheetActions = (): SheetAction[] => {
@@ -349,7 +326,7 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
     add('del', 'trash-outline', 'Xoá ở máy này', colors.danger, () => hideMessages(items));
     return a;
   };
-  const selectedMsgs = () => (selected ? messages.filter((m) => selected.has(m.id)) : []);
+  const selectedMsgs = () => messages.filter((m) => selected?.has(m.id));
 
   // ---- Cac dong ----
   const rowsRef = useRef<Row[]>([]);
@@ -358,83 +335,135 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
     [messages, hidden, threadType],
   );
   useLayoutEffect(() => { rowsRef.current = rows; }, [rows]);
+  // Danh sach dao nguoc: tin moi nhat o dau va luon nam sat duoi. cut: chi ve tu dong nay tro len (xem goTo, showNewer)
+  const [cut, setCut] = useState<string | null>(null);
+  const [jump, setJump] = useState(0);
+  const data = useMemo(() => {
+    if (opening && !jump) return [];
+    const at = cut ? rows.findIndex((r) => r.id === cut) : -1;
+    return (at < 0 ? [...rows] : rows.slice(0, at + 1)).reverse();
+  }, [rows, cut, opening, jump]);
+  const dataRef = useRef(data);
+  useLayoutEffect(() => { dataRef.current = data; }, [data]);
 
-  // Cuon toi 1 tin. Dong o xa chua do duoc chieu cao -> FlatList bao loi, xem onScrollToIndexFailed
-  const scrollTries = useRef(0);
-  const scrollToMessage = (id: string, animated = true) => {
-    const index = rowsRef.current.findIndex((r) => rowMessages(r).some((m) => m.id === id));
-    scrollTries.current = 0;
-    if (index >= 0) listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated });
-    return index >= 0;
+  const scrollY = useRef(0);
+  const [away, setAway] = useState(false); // dang doc tin cu -> hien nut ve tin moi nhat
+  const toNewest = () => {
+    const near = !cut && scrollY.current < 3000;
+    setCut(null);
+    setTimeout(() => listRef.current?.scrollToOffset({ offset: 0, animated: near }), 0);
+  };
+  // Sap het khuc dang ve -> noi them 20 dong moi hon vao duoi. Cho dang doc dung yen: dien thoai nho STAY,
+  // trinh duyet tu giu mien la khong dung sat mep
+  const growing = useRef(false);
+  const showNewer = useStable(() => {
+    if (!cut || opening || growing.current || scrollY.current > 800) return;
+    growing.current = true;
+    if (Platform.OS === 'web' && scrollY.current < 1) listRef.current?.scrollToOffset({ offset: 1, animated: false });
+    setAway(true); setCut(rows[rows.findIndex((r) => r.id === cut) + 20]?.id ?? null);
+    setTimeout(() => { growing.current = false; showNewer(); }, 150);
+  });
+
+  // Toi 1 tin da co trong rows. Dong do da ve roi thi cuon toi. O xa thi dung lai danh sach ngay quanh no
+  // (phan moi hon noi dan vao khi cuon xuong) -> khong phai ve lan luot ca tram dong tu tin moi nhat len
+  const missed = useRef(false);
+  const scrollTo = (id: string, animated: boolean) => {
+    const index = indexOf(dataRef.current, id);
+    missed.current = index < 0;
+    if (index >= 0) listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated });
+    return !missed.current; // onScrollToIndexFailed: dong do chua ve
+  };
+  const goTo = (id: string): boolean => {
+    const at = indexOf(rowsRef.current, id);
+    if (at < 0) { setOpening(false); return false; }
+    if (!opening && scrollTo(id, true)) return true;
+    setOpening(true); setAway(true); setJump((n) => n + 1);
+    setCut(rowsRef.current[at + 16]?.id ?? null);
+    let tries = 20;
+    const settle = () => {
+      if (!scrollTo(id, false) && --tries) setTimeout(settle, 50);
+      else setOpening(false);
+    };
+    setTimeout(settle, 50);
+    return true;
   };
 
-  // Mo tu ket qua tim kiem / cham khung trich dan: tai lui toi tin can xem (neu chua co), cuon toi va nhay sang
+  // Mo tu ket qua tim kiem / cham khung trich dan: tai lui toi tin can xem (neu chua co), toi do va nhay sang
   const [flashId, setFlashId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ id: string; ts?: number | null } | null>(focusMsgId ? { id: focusMsgId, ts: focusTs } : null);
   const focusBusy = useRef(false);
+  const waiting = opening && !loaded; // ban luu tren may co the thieu khuc giua -> cho may chu tra loi da
   useEffect(() => {
-    if (!focus || focusBusy.current || !messages.length) return;
-    jumping.current = true;
+    if (!focus || focusBusy.current || waiting || !messages.length) return;
     if (messages.some((m) => m.id === focus.id)) {
       setFocus(null); setFlashId(focus.id);
-      const opening = focus.id === focusMsgId; // vua mo man nay tu ket qua tim kiem -> hien thang tin do, khong cuon tu tu
-      setTimeout(() => scrollToMessage(focus.id, !opening), opening ? 100 : 350);
+      goTo(focus.id);
       setTimeout(() => setFlashId(null), 2600);
       return;
     }
-    const notFound = () => { setFocus(null); Alert.alert('Không tìm thấy tin gốc', 'Tin này đã bị xoá / thu hồi, hoặc cũ hơn phần tin đã đồng bộ về máy chủ.'); };
+    const giveUp = (title: string, text: string) => { setFocus(null); setOpening(false); Alert.alert(title, text); };
     focusBusy.current = true;
     (async () => {
-      // Tai tung khuc lon roi moi ve 1 lan (truoc day cu 200 tin lai ve lai ca danh sach)
-      let older: Message[] = []; let from = messages[0].ts;
+      // Tai tung khuc lon roi moi ve 1 lan
+      let found: Message[] = []; let from = messages[0].ts;
       while (!focus.ts || from >= focus.ts) { // da tai qua moc thoi gian ma khong thay -> khong con
         const page = await api.listMessages(accId, threadId, { limit: 1000, before: from });
         if (!page.length) break;
-        older = [...page, ...older]; from = page[0].ts;
+        found = [...page, ...found]; from = page[0].ts;
         const at = page.findIndex((m) => m.id === focus.id);
         if (at < 0) continue;
-        noMoreOlder.current = false; focusBusy.current = false;
-        // Chi chua lai 20 tin truoc no: tin can xem nam gan dau danh sach nen cuon toi duoc ngay. Cuon len thi tai tiep.
-        setMessages((prev) => addMessages(prev, older.slice(Math.max(0, at - 20))));
+        focusBusy.current = false;
+        addOlder(key, found.slice(Math.max(0, at - 20))); // chi them 20 tin truoc no; cuon len thi tai tiep
         return;
       }
-      notFound();
-    })().catch((e) => { setFocus(null); Alert.alert('Không tải được tin cũ', e.message); }).finally(() => { focusBusy.current = false; });
-  }, [messages, api, accId, threadId, focus, focusMsgId]);
+      giveUp('Không tìm thấy tin gốc', 'Tin này đã bị xoá / thu hồi, hoặc cũ hơn phần tin đã đồng bộ về máy chủ.');
+    })().catch((e) => giveUp('Không tải được tin cũ', e.message)).finally(() => { focusBusy.current = false; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, api, accId, threadId, key, focus, waiting]);
 
-  const jumpToPin = (p: Pin) => { if (!scrollToMessage(p.id)) Alert.alert(`Tin ghim · ${p.sender}`, p.text); };
+  const jumpToPin = (p: Pin) => { if (!goTo(p.id)) Alert.alert(`Tin ghim · ${p.sender}`, p.text); };
 
   // Ham dua xuong tung dong phai giu nguyen qua moi lan ve, khong thi memo cua ChatRow vo tac dung
   const heart = useStable((m: Message) => react(m, 'HEART'));
   const forward = useStable(openForward);
   const act = useMemo<RowActions>(() => ({
-    toggleStatus: (m) => setExpandedId((cur) => (cur === m.id ? null : m.id)),
-    menu: (m, album) => { setActionAlbum(album); setActionTarget(m); },
+    toggleStatus: (m) => (m.state === 'failed' ? askResend([m]) : setExpandedId((cur) => (cur === m.id ? null : m.id))),
+    menu: (m, album) => {
+      if (m.state) { askResend(album ?? [m]); return; } // chua co tin that -> chua lam gi khac duoc
+      setActionAlbum(album && album.filter((x) => !x.state)); setActionTarget(m);
+    },
     select: (ids) => setSelected((cur) => {
       if (!cur) return cur;
       const next = new Set(cur); const allOn = ids.every((id) => next.has(id));
       ids.forEach((id) => (allOn ? next.delete(id) : next.add(id)));
       return next;
     }),
-    image: setImage, video: setVideoUrl, heart, forward,
+    // Mo 1 anh: kem moi anh khac dang co trong hoi thoai de vuot qua lai
+    image: (m) => {
+      const list = rowsRef.current.flatMap(rowMessages).filter((x) => x.msg_type !== 'recalled' && mediaOf(x).kind === 'image')
+        .map((x) => ({ id: x.id, thumb: imgOf(x)!, full: fullOf(x)! })).filter((x) => x.full);
+      const at = list.findIndex((x) => x.id === m.id);
+      if (at >= 0) setViewing({ list, at });
+    },
+    video: setVideoUrl, heart, forward, failed: askResend,
     quote: (q) => { if (q.msgId) setFocus({ id: q.msgId, ts: q.ts }); },
-  }), [heart, forward]);
+  }), [heart, forward, askResend]);
 
   // Ham dua cho thanh nhap (memo)
-  const clearReply = useCallback(() => setReplyTo(null), []);
   const openStickers = useCallback(() => setShowStickers(true), []);
   const openShortcuts = useCallback(() => setShowShortcuts(true), []);
+  const closeViewer = useCallback(() => setViewing(null), []);
 
   const renderItem = useCallback(({ item }: { item: Row }) => {
-    const m = item.type === 'msg' && item.id === expandedId ? item.message : null;
-    const status = m ? hm(m.ts) + (m.is_self ? ` · ${m.ts <= seenUpToTs ? 'Đã xem' : m.ts <= deliveredUpToTs ? 'Đã nhận' : 'Đã gửi'}` : '') : null;
+    const m = item.type === 'msg' && item.message.id === expandedId ? item.message : null;
+    const status = m ? hm(m.ts) + (m.is_self ? ` · ${m.state === 'sending' ? 'Đang gửi' : m.ts <= seenTs ? 'Đã xem' : m.ts <= deliveredTs ? 'Đã nhận' : 'Đã gửi'}` : '') : null;
     const has = (test: (id: string) => boolean) => rowMessages(item).some((x) => test(x.id));
     return (
       <ChatRow row={item} status={status} act={act}
         flash={!!flashId && has((id) => id === flashId)}
         checked={selected ? !has((id) => !selected.has(id)) : null} />
     );
-  }, [expandedId, seenUpToTs, deliveredUpToTs, flashId, selected, act]);
+  }, [expandedId, seenTs, deliveredTs, flashId, selected, act]);
 
   return (
     <View style={styles.root}>
@@ -442,7 +471,7 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
         <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
           <TouchableOpacity onPress={() => setSelected(null)} hitSlop={10} style={styles.hIcon}><Ionicons name="close" size={26} color="#fff" /></TouchableOpacity>
           <Text style={[styles.hName, { flex: 1 }]}>Đã chọn {selected.size}</Text>
-          <TouchableOpacity onPress={() => setSelected(new Set(messages.filter((m) => !hidden.has(m.id)).map((m) => m.id)))} hitSlop={8} style={styles.hIcon}><Text style={styles.selAll}>Chọn tất cả</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => setSelected(new Set(messages.filter((m) => !m.state && !hidden.has(m.id)).map((m) => m.id)))} hitSlop={8} style={styles.hIcon}><Text style={styles.selAll}>Chọn tất cả</Text></TouchableOpacity>
         </View>
       ) : (
       <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
@@ -478,50 +507,38 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
         </TouchableOpacity>
       ) : null}
 
-      <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
-        <FlatList
-          ref={listRef}
-          data={rows}
-          keyExtractor={keyOf}
-          renderItem={renderItem}
-          initialNumToRender={PAGE}
-          contentContainerStyle={styles.list}
-          onLayout={() => { if (!jumping.current) toEnd(); }} // ban phim / thanh tra loi lam khung thap di -> van o tin cuoi
-          onContentSizeChange={(_w, h) => {
-            const k = keepFrom.current;
-            if (k && h > k.h) { keepFrom.current = null; listRef.current?.scrollToOffset({ offset: k.y + (h - k.h), animated: false }); }
-            else if (!jumping.current) toEnd();
-            contentH.current = h;
-          }}
-          maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : { minIndexForVisible: 0 }}
-          onScroll={(e) => {
-            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-            const y = contentOffset.y;
-            scrollY.current = y;
-            if (y > 600) armed.current = true;
-            if (armed.current) {
-              // Dang doc tin cu (xa cuoi) -> khong tu keo xuong cuoi; quay ve gan cuoi -> lai bam theo tin moi
-              const fromBottom = contentSize.height - layoutMeasurement.height - y;
-              if (fromBottom > 250) jumping.current = true;
-              else if (fromBottom < 60) jumping.current = false;
-              if (y < 400) loadOlder();
-            }
-          }}
-          scrollEventThrottle={100}
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
-            // Cuon uoc chung toi gan do cho no ve ra, roi thu lai cho dung
-            listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
-            if (++scrollTries.current > 10) return;
-            setTimeout(() => { if (index < rowsRef.current.length) listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated: false }); }, 100);
-          }}
-          onScrollBeginDrag={() => { jumping.current = true; }}
-          onEndReached={() => { jumping.current = false; }}
-          ListHeaderComponent={
-            <View style={styles.loadOlderWrap}>
-              {loadingOlder ? <ActivityIndicator color={colors.textMuted} /> : null}
-            </View>
-          }
-        />
+      <KeyboardRoom style={styles.body}>
+        <View style={styles.body}>
+          <FlatList
+            key={jump}
+            ref={listRef}
+            data={data}
+            inverted
+            keyExtractor={rowId}
+            renderItem={renderItem}
+            initialNumToRender={jump ? 30 : 14}
+            windowSize={11}
+            style={opening && styles.hide}
+            contentContainerStyle={styles.list}
+            maintainVisibleContentPosition={Platform.OS === 'web' ? undefined : away || cut ? STAY : FOLLOW}
+            onScroll={(e) => { scrollY.current = e.nativeEvent.contentOffset.y; setAway(!!cut || scrollY.current > 700); showNewer(); }}
+            scrollEventThrottle={100}
+            onScrollToIndexFailed={() => { missed.current = true; }}
+            onEndReached={pullOlder}
+            onEndReachedThreshold={1.5}
+            keyboardDismissMode="on-drag"
+            ListFooterComponent={older ? (
+              <View style={styles.olderWrap}>
+                {older === 'loading' ? <ActivityIndicator color={colors.textMuted} />
+                  : <TouchableOpacity onPress={pullOlder}><Text style={styles.olderFailed}>Chưa tải được tin cũ. Chạm để thử lại</Text></TouchableOpacity>}
+              </View>
+            ) : null}
+          />
+          {focus || opening || (!loaded && !messages.length) ? <View pointerEvents="none" style={styles.wait}><ActivityIndicator color={colors.textMuted} /></View> : null}
+          {away && !opening ? (
+            <TouchableOpacity style={styles.toNewest} onPress={toNewest} hitSlop={8}><Ionicons name="chevron-down" size={24} color={colors.primary} /></TouchableOpacity>
+          ) : null}
+        </View>
 
         {/* Thanh dang tra loi */}
         {replyTo ? (
@@ -529,7 +546,7 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
             <View style={styles.replyLine} />
             <View style={{ flex: 1 }}>
               <Text style={styles.replyTitle}>Đang trả lời {replyTo.is_self ? 'chính bạn' : (replyTo.sender_name || '')}</Text>
-              <Text style={styles.replyContent} numberOfLines={1}>{replyTo.content || '[đính kèm]'}</Text>
+              <Text style={styles.replyContent} numberOfLines={1}>{preview(replyTo.content) || '[đính kèm]'}</Text>
             </View>
             <TouchableOpacity onPress={() => setReplyTo(null)} hitSlop={8}><Ionicons name="close" size={22} color={colors.textMuted} /></TouchableOpacity>
           </View>
@@ -556,10 +573,10 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
           </View>
         ) : null}
         {canSend(accId) ? (
-          <Composer api={api} accId={accId} threadId={threadId} threadType={threadType} replyToId={replyTo?.id} hidden={!!selected}
-            onSent={clearReply} onStickers={openStickers} onShortcuts={openShortcuts} />
+          <Composer api={api} accId={accId} threadId={threadId} threadType={threadType} hidden={!!selected}
+            onSend={send} onStickers={openStickers} onShortcuts={openShortcuts} />
         ) : null}
-      </KeyboardAvoidingView>
+      </KeyboardRoom>
 
       {toast ? (
         <View pointerEvents="none" style={styles.toastWrap}><Text style={styles.toast}>{toast}</Text></View>
@@ -573,19 +590,32 @@ function Chat({ api, accId, route, navigation }: { api: ApiClient; accId: string
         onReact={actionTarget && canSend(accId) && actionTarget.msg_type !== 'recalled' ? (icon) => { closeSheet(); react(actionTarget, icon); } : undefined}
       />
 
-      <ShortcutPanel
-        visible={showShortcuts}
-        onClose={() => setShowShortcuts(false)}
-        onSend={sendShortcut}
-        onManage={() => (isAdmin ? navigation.navigate('Shortcuts') : Alert.alert('Phím tắt', 'Chỉ admin được thêm / sửa phím tắt.'))}
-      />
-      <ShortcutPicker visible={!!pickFor} count={pickFor?.length ?? 0} onClose={() => setPickFor(null)} onPick={addToShortcut} />
-
-      <StickerPicker visible={showStickers} onClose={() => setShowStickers(false)} onSelect={onSelectSticker} />
-      <VideoViewer url={videoUrl} onClose={() => setVideoUrl(null)} />
-      <ImageViewer image={image} onClose={() => setImage(null)} />
+      <Once when={showShortcuts}>
+        <ShortcutPanel
+          visible={showShortcuts}
+          onClose={() => setShowShortcuts(false)}
+          onSend={sendShortcut}
+          onManage={() => (isAdmin ? navigation.navigate('Shortcuts') : Alert.alert('Phím tắt', 'Chỉ admin được thêm / sửa phím tắt.'))}
+        />
+      </Once>
+      <Once when={!!pickFor}>
+        <ShortcutPicker visible={!!pickFor} count={pickFor?.length ?? 0} onClose={() => setPickFor(null)} onPick={addToShortcut} />
+      </Once>
+      <Once when={showStickers}>
+        <StickerPicker visible={showStickers} onClose={() => setShowStickers(false)}
+          onSelect={({ url, ...sticker }) => send([{ kind: 'sticker', sticker, url }])} />
+      </Once>
+      <Once when={!!videoUrl}><VideoViewer url={videoUrl} onClose={() => setVideoUrl(null)} /></Once>
+      <Once when={!!viewing}><ImageViewer viewing={viewing} onClose={closeViewer} /></Once>
     </View>
   );
+}
+
+// Bang chi dung khi can: chua mo lan nao thi khong dung len -> mo chat nhe hon. Da mo roi thi giu lai de dong con truot xuong
+function Once({ when, children }: { when: boolean; children: React.ReactNode }) {
+  const seen = useRef(false);
+  if (when) seen.current = true;
+  return seen.current ? children : null;
 }
 
 function SelBtn({ icon, label, onPress, danger, disabled }: { icon: any; label: string; onPress: () => void; danger?: boolean; disabled?: boolean }) {
@@ -622,7 +652,10 @@ const styles = StyleSheet.create({
   hName: { color: '#fff', fontSize: 18, fontWeight: '600' },
   hStatus: { color: 'rgba(255,255,255,0.8)', fontSize: 12, marginTop: 1 },
   body: { flex: 1 },
-  list: { paddingVertical: 10 },
+  list: { paddingVertical: 10, flexGrow: 1, justifyContent: 'flex-end' }, // danh sach dao nguoc: flex-end = it tin thi nam tren cung
+  hide: { opacity: 0 },
+  wait: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  toNewest: { position: 'absolute', right: 14, bottom: 14, width: 42, height: 42, borderRadius: 21, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 3 },
   dayWrap: { alignItems: 'center', marginTop: 14, marginBottom: 8 },
   dayText: { backgroundColor: 'rgba(100,112,128,0.38)', color: '#fff', fontSize: 13, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' },
   albumSender: { fontSize: 12, color: colors.textMuted, marginLeft: 16, marginBottom: 2 },
@@ -632,7 +665,8 @@ const styles = StyleSheet.create({
   typingBar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#E8F1FF', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   typingText: { fontSize: 13, color: colors.primary, fontStyle: 'italic', fontWeight: '500' },
   typingDots: { fontSize: 13, color: colors.primary },
-  loadOlderWrap: { paddingVertical: 8, alignItems: 'center' },
+  olderWrap: { paddingVertical: 10, alignItems: 'center' },
+  olderFailed: { fontSize: 13, color: colors.textMuted },
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.bgMuted, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   replyLine: { width: 3, alignSelf: 'stretch', backgroundColor: colors.primary, borderRadius: 2 },
   replyTitle: { fontSize: 12, color: colors.primary, fontWeight: '600' },

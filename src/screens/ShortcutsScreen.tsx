@@ -7,8 +7,11 @@ import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useApp } from '../state/AppContext';
 import { colors } from '../theme';
-import { Shortcut, ShortcutItem } from '../types';
+import { Shortcut, ShortcutItem, Sticker } from '../types';
+import { KeyboardRoom } from '../components/KeyboardRoom';
+import { shrink } from '../chat/shrink';
 import { groupShortcuts, shortcutCover, shortcutSummary } from '../components/Shortcuts';
+import { StickerPicker } from '../components/StickerPicker';
 
 // Danh sach phim tat: sap thu tu, tao moi, mo de sua
 export function ShortcutsScreen({ navigation }: any) {
@@ -57,10 +60,10 @@ export function ShortcutsScreen({ navigation }: any) {
         <View key={g.title}>
           <Text style={styles.section}>{g.title}</Text>
           <View style={styles.card}>
-            {g.data.map((sc, k) => (
+            {g.data.map((sc, k) => { const cover = shortcutCover(sc); return (
               <TouchableOpacity key={sc.id} style={[styles.row, k > 0 && styles.rowSep]} onPress={() => navigation.navigate('ShortcutEdit', { id: sc.id })}>
                 <View style={styles.thumb}>
-                  {shortcutCover(sc) ? <Image source={{ uri: shortcutCover(sc)! }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                  {cover ? <Image source={{ uri: cover.uri }} style={StyleSheet.absoluteFill} contentFit={cover.fit} />
                     : <Ionicons name="flash-outline" size={18} color={colors.primary} />}
                 </View>
                 <View style={{ flex: 1 }}>
@@ -70,7 +73,7 @@ export function ShortcutsScreen({ navigation }: any) {
                 <TouchableOpacity onPress={() => move(sc, -1)} hitSlop={6} style={styles.arrow}><Ionicons name="chevron-up" size={18} color={colors.textMuted} /></TouchableOpacity>
                 <TouchableOpacity onPress={() => move(sc, 1)} hitSlop={6} style={styles.arrow}><Ionicons name="chevron-down" size={18} color={colors.textMuted} /></TouchableOpacity>
               </TouchableOpacity>
-            ))}
+            ); })}
           </View>
         </View>
       ))}
@@ -81,6 +84,7 @@ export function ShortcutsScreen({ navigation }: any) {
 function ItemPreview({ it }: { it: ShortcutItem }) {
   if (it.kind === 'text') return <Text style={styles.itemText} numberOfLines={3}>{it.text}</Text>;
   if (it.kind === 'file') return <Text style={styles.itemText} numberOfLines={1}>📄 {it.name}</Text>;
+  if (it.kind === 'sticker') return <Image source={{ uri: it.thumb! }} style={styles.itemSticker} contentFit="contain" cachePolicy="memory-disk" />;
   return (
     <View style={styles.itemMedia}>
       {it.thumb ? <Image source={{ uri: it.thumb }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" /> : null}
@@ -129,11 +133,18 @@ export function ShortcutEditScreen({ route, navigation }: any) {
   };
   const addText = () => sc && api && activeAccount && newText.trim()
     && run(async () => { const r = await api.addShortcutItems(sc.id, { accountId: activeAccount.id, text: newText.trim() }); setNewText(''); return r.shortcut; });
+  // Chon trong bang sticker cua Zalo
+  const [pickSticker, setPickSticker] = useState(false);
+  const addSticker = ({ url, ...sticker }: Sticker) => sc && api && activeAccount && run(async () => {
+    const r = await api.addShortcutItems(sc.id, { accountId: activeAccount.id, sticker });
+    if (!r.added) throw new Error('Máy chủ đang chạy bản cũ, chưa lưu được sticker vào phím tắt.');
+    return r.shortcut;
+  });
   // Chon anh/video tu thu vien iPhone (vd. QR, quy dinh, video phong) -> tai len lan luot
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const pickFromPhone = async () => {
     if (!sc || !api || busy) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: 0, quality: 0.9 });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], allowsMultipleSelection: true, selectionLimit: 0, quality: 1 });
     if (result.canceled || !result.assets?.length) return;
     setBusy(true);
     try {
@@ -143,9 +154,11 @@ export function ShortcutEditScreen({ route, navigation }: any) {
         const video = a.type === 'video';
         let thumbUri: string | null = null;
         if (video) { try { thumbUri = (await VideoThumbnails.getThumbnailAsync(a.uri, { time: 500, quality: 0.8 })).uri; } catch { /* khong co anh bia */ } }
+        const file = { uri: a.uri, name: a.fileName || (video ? 'video.mp4' : 'anh.jpg'), mime: a.mimeType || (video ? 'video/mp4' : 'image/jpeg'), width: a.width, height: a.height, size: a.fileSize };
+        const ready = video ? file : await shrink(file);
         last = await api.uploadShortcutItem(sc.id, {
-          uri: a.uri, name: a.fileName || (video ? 'video.mp4' : 'anh.jpg'), mime: a.mimeType || (video ? 'video/mp4' : 'image/jpeg'),
-          kind: video ? 'video' : 'image', width: a.width, height: a.height, duration: a.duration ?? undefined, thumbUri,
+          uri: ready.uri, name: ready.name, mime: ready.mime, kind: video ? 'video' : 'image',
+          width: ready.width, height: ready.height, duration: a.duration ?? undefined, thumbUri,
         });
       }
       if (last) setSc(last);
@@ -163,6 +176,7 @@ export function ShortcutEditScreen({ route, navigation }: any) {
   const items = useMemo(() => sc?.items ?? [], [sc]);
   if (!sc) return <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />;
   return (
+    <KeyboardRoom style={{ flex: 1 }}>
     <FlatList
       style={styles.container}
       data={items}
@@ -188,12 +202,16 @@ export function ShortcutEditScreen({ route, navigation }: any) {
           <TouchableOpacity onPress={() => removeItem(index)} hitSlop={6} style={styles.arrow}><Ionicons name="trash-outline" size={18} color={colors.danger} /></TouchableOpacity>
         </View>
       )}
-      ListEmptyComponent={<Text style={styles.hint}>Chưa có nội dung. Giữ tay lên tin nhắn → "Thêm vào phím tắt", hoặc thêm ảnh/video từ máy, tin chữ bên dưới.</Text>}
+      ListEmptyComponent={<Text style={styles.hint}>Chưa có nội dung. Giữ tay lên tin nhắn → "Thêm vào phím tắt", hoặc thêm ảnh/video từ máy, sticker, tin chữ bên dưới.</Text>}
       ListFooterComponent={
         <View style={{ paddingBottom: 40 }}>
           <TouchableOpacity style={styles.pickBtn} onPress={pickFromPhone} disabled={busy}>
             <Ionicons name="images-outline" size={20} color={colors.primary} />
             <Text style={styles.pickText}>Thêm ảnh/video từ máy</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.pickBtn} onPress={() => setPickSticker(true)} disabled={busy}>
+            <Ionicons name="happy-outline" size={20} color={colors.primary} />
+            <Text style={styles.pickText}>Thêm sticker</Text>
           </TouchableOpacity>
           <Text style={styles.section}>Thêm tin chữ</Text>
           <View style={styles.addRow}>
@@ -206,6 +224,8 @@ export function ShortcutEditScreen({ route, navigation }: any) {
         </View>
       }
     />
+    <StickerPicker visible={pickSticker} onClose={() => setPickSticker(false)} onSelect={addSticker} />
+    </KeyboardRoom>
   );
 }
 
@@ -226,6 +246,7 @@ const styles = StyleSheet.create({
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.bg, marginHorizontal: 12, marginBottom: 6, borderRadius: 10, padding: 8 },
   idx: { width: 20, textAlign: 'center', color: colors.textLight, fontSize: 13 },
   itemText: { fontSize: 14.5, color: colors.text },
+  itemSticker: { width: 56, height: 56 },
   itemMedia: { width: 56, height: 56, borderRadius: 8, backgroundColor: colors.bgMuted, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   play: { width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
   addRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginHorizontal: 12 },

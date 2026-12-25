@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { Message, MessageQuote } from '../types';
 import { colors } from '../theme';
+import { mediaOf } from '../chat/media';
 import { Avatar } from './Avatar';
 import { VoiceBubble } from './VoiceBubble';
 import { VideoThumb } from './VideoThumb';
+import { Uploading } from './Uploading';
 import { reactionEmoji } from '../reactions';
 import { ForwardButton, HeartButton } from './QuickActions';
-import { ViewImage } from './ImageViewer';
 import { hm } from '../format';
 
 function ReactionPill({ reactions, self }: { reactions: Record<string, string[]>; self?: boolean }) {
@@ -27,12 +28,6 @@ const rpStyles = StyleSheet.create({
   pill: { position: 'absolute', bottom: -12, backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 7, height: 24, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
   text: { fontSize: 13 },
 });
-
-function parseParams(a: any): any {
-  if (!a?.params) return {};
-  if (typeof a.params === 'object') return a.params;
-  try { return JSON.parse(a.params); } catch { return {}; }
-}
 
 export function fileSizeLabel(n?: number) {
   if (!n || !Number.isFinite(n)) return '';
@@ -84,46 +79,6 @@ function contactCard(m: Message): { name: string; avatar: string | null; qr: str
 // Anh/video dong bo tu dien thoai nhung khong co link (Zalo dien thoai van xem duoc)
 const missingMedia = (m: Message) => !m.attachments && /^\[(Hình ảnh|Video)\]$/.test(String(m.content || '').trim());
 
-// Xac dinh media cua tin nhan
-export function mediaOf(m: Message): {
-  kind: 'image' | 'video' | 'sticker' | 'voice' | 'file' | null; display: string | null; play: string | null;
-  fileName?: string; ext?: string; size?: number; duration?: number; ratio?: number;
-} {
-  const a = m.attachments;
-  const t = (m.msg_type || '').toLowerCase();
-  const p = parseParams(a);
-  const isSticker = t.includes('sticker');
-  const isVideo = t.includes('video') || a?.type === 'video';
-  const isVoice = t.includes('voice') || t.includes('audio');
-  const isImage = t.includes('photo') || t.includes('image') || t.includes('gif') || a?.type === 'photo';
-  const pick = (...vals: any[]) => vals.find((v) => typeof v === 'string' && (v.startsWith('http') || v.startsWith('file'))) || null;
-  const full = a ? pick(a.href, a.hdUrl, a.normalUrl, a.url, a.fileUrl, a.thumb) : null;
-  // File video (.mp4/.mov...) do zca-js gui video thanh share.file -> van hien nhu video
-  const nameForExt = a?.title || a?.fileName || full || '';
-  const isVideoFile = /\.(mp4|mov|avi|mkv|webm|m4v|3gp)(\?|$)/i.test(nameForExt);
-  const isFile = !isVideoFile && (t.includes('file') || (!!a && !!full && !isImage && !isVideo && !isVoice && !isSticker && (!!a.title || !!a.fileName || !!a.fileExt)));
-
-  if (!a && !isVideo && !isImage && !isSticker && !isVoice) return { kind: null, display: null, play: null };
-  if (t.includes('recommended')) return { kind: null, display: null, play: null }; // danh thiep: ve rieng
-
-  if (isSticker) return { kind: 'sticker', display: a ? pick(a.thumb, a.href, a.url) : null, play: null };
-  if (isVoice) return { kind: 'voice', display: null, play: full };
-  if (isVideo || isVideoFile) {
-    const vthumb = a ? pick(a.thumb, a.thumbUrl) : null;
-    const w = Number(p.video_width || p.width); const h = Number(p.video_height || p.height);
-    return { kind: 'video', display: vthumb, play: full, duration: Number(p.duration) || undefined, ratio: w && h ? w / h : undefined };
-  }
-  if (isFile) {
-    const name = String(a?.title || a?.fileName || 'Tệp đính kèm').replace(/^\[File\]\s*/i, '');
-    const ext = String(a?.fileExt || p.fileExt || (name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? '')).toLowerCase();
-    return { kind: 'file', display: null, play: full, fileName: name, ext, size: Number(a?.fileSize || p.fileSize) || undefined };
-  }
-  const imgThumb = a ? pick(a.thumb, a.thumbUrl, a.href, a.url, a.normalUrl, a.hdUrl) : null;
-  const w = Number(a?.width || p.width); const h = Number(a?.height || p.height);
-  if (isImage || imgThumb) return { kind: 'image', display: imgThumb, play: full || imgThumb, ratio: w && h ? w / h : undefined };
-  return { kind: null, display: null, play: null };
-}
-
 // Kich thuoc anh/video theo ti le that (gioi han de khong qua dai/qua det)
 function boxSize(ratio?: number) {
   const r = Math.min(Math.max(ratio || 1, 0.56), 1.78);
@@ -131,6 +86,13 @@ function boxSize(ratio?: number) {
 }
 
 const LONG_TEXT = 420;
+
+// Dong ho nho canh bong bong dang gui. Gui xong nhanh (thuong duoi nua giay) thi khong hien, khoi nhap nhay
+function SendingMark() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 700); return () => clearTimeout(t); }, []);
+  return <View style={styles.mark}>{slow ? <Ionicons name="time-outline" size={15} color={colors.textLight} /> : null}</View>;
+}
 
 // Khung trich dan tin duoc tra loi (vach xanh + ten + noi dung), cham -> nhay toi tin goc
 function QuoteBox({ q, self, onPress }: { q: MessageQuote; self: boolean; onPress?: () => void }) {
@@ -149,15 +111,17 @@ function QuoteBox({ q, self, onPress }: { q: MessageQuote; self: boolean; onPres
 export function MessageBubble({ message, showSender, showAvatar, showTime = true, showHeart, onLongPress, onPress, onOpenVideo, onOpenImage, onForward, onHeart, onQuotePress }: {
   onQuotePress?: (q: MessageQuote) => void;
   message: Message; showSender?: boolean; showAvatar?: boolean; showTime?: boolean; showHeart?: boolean;
-  onLongPress?: (m: Message) => void; onPress?: () => void; onOpenVideo?: (url: string) => void; onOpenImage?: (img: ViewImage) => void;
+  onLongPress?: (m: Message) => void; onPress?: () => void; onOpenVideo?: (url: string) => void; onOpenImage?: (m: Message) => void;
   onForward?: (m: Message) => void; onHeart?: (m: Message) => void;
 }) {
   const self = message.is_self;
   const media = mediaOf(message);
+  const sending = message.state === 'sending'; const failed = message.state === 'failed';
   const [expanded, setExpanded] = useState(false);
 
   const openMedia = () => {
-    if (media.kind === 'image' && media.display) onOpenImage?.({ thumb: media.display, full: media.play || media.display });
+    if (failed) onPress?.();
+    else if (media.kind === 'image' && media.display) onOpenImage?.(message);
     else if (media.kind === 'video' && media.play) {
       if (onOpenVideo) onOpenVideo(media.play); else Linking.openURL(media.play).catch(() => {});
     } else if (media.play) Linking.openURL(media.play).catch(() => {});
@@ -166,11 +130,14 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
   const recalled = message.msg_type === 'recalled';
   let quoteInside = false; // tin chu: khung trich dan nam TRONG bong bong
   const forwardable = !recalled && (media.kind === 'image' || media.kind === 'video' || media.kind === 'file');
-  const fwd = onForward && forwardable ? <ForwardButton onPress={() => onForward(message)} /> : null;
+  // Canh bong bong: dang gui / chua gui duoc / nut chuyen tiep
+  const side = failed ? <View style={styles.mark}><Ionicons name="alert-circle" size={20} color={colors.danger} /></View>
+    : sending ? <SendingMark />
+      : onForward && forwardable ? <ForwardButton onPress={() => onForward(message)} /> : null;
   const hasReactions = !!message.reactions && Object.values(message.reactions).some((u) => u?.length);
   const corner = hasReactions
     ? <ReactionPill reactions={message.reactions!} self={self} />
-    : showHeart && onHeart && !recalled && media.kind !== 'sticker' ? <HeartButton self={self} onPress={() => onHeart(message)} /> : null;
+    : showHeart && onHeart && !recalled && !failed && media.kind !== 'sticker' ? <HeartButton self={self} onPress={() => onHeart(message)} /> : null;
   const bubbleStyle = [styles.bubble, self ? styles.bubbleSelf : styles.bubbleOther];
   // Tin do nhan vien gui qua ZaloFake: hien ten nguoi gui (chi nguoi trong cong ty thay)
   const time = showTime ? <Text style={styles.time}>{hm(message.ts)}{self && message.sent_by_name ? ` · ${message.sent_by_name}` : ''}</Text> : null;
@@ -207,9 +174,11 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
       return (
         <Pressable onPress={openMedia} onLongPress={() => onLongPress?.(message)} style={[styles.mediaBox, size]}>
           {media.display
-            ? <Image source={{ uri: media.display }} style={styles.media} contentFit="cover" transition={150} cachePolicy="memory-disk" recyclingKey={message.id} />
+            ? <Image source={{ uri: media.display }} style={styles.media} contentFit="cover" cachePolicy="memory-disk" />
             : <VideoThumb url={media.play} style={styles.media} />}
-          {media.kind === 'video' ? (
+          {sending ? (
+            <View style={styles.playOverlay}><View style={styles.playCircle}><Uploading id={message.localId} /></View></View>
+          ) : media.kind === 'video' ? (
             <>
               <View style={styles.playOverlay}><View style={styles.playCircle}><Ionicons name="play" size={22} color="#fff" style={{ marginLeft: 3 }} /></View></View>
               {media.duration ? <Text style={styles.duration}>{durationLabel(media.duration)}</Text> : null}
@@ -267,7 +236,7 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
       {!self && (
         <View style={styles.avatarSlot}>{showAvatar ? <Avatar uri={null} name={message.sender_name} size={32} /> : null}</View>
       )}
-      {self ? fwd : null}
+      {self ? side : null}
       <View style={styles.content}>
         {!self && showSender && message.sender_name ? <Text style={styles.sender}>{message.sender_name}</Text> : null}
         {/* Tin anh/file/... tra loi: khung trich dan nam tren */}
@@ -276,8 +245,9 @@ export function MessageBubble({ message, showSender, showAvatar, showTime = true
           {inner}
           {corner}
         </View>
+        {failed ? <Text style={styles.failed}>Chưa gửi được. Chạm để gửi lại</Text> : null}
       </View>
-      {!self ? fwd : null}
+      {!self ? side : null}
     </Pressable>
   );
 }
@@ -295,6 +265,8 @@ const styles = StyleSheet.create({
   wrapSelf: { justifyContent: 'flex-end' },
   wrapOther: { justifyContent: 'flex-start' },
   avatarSlot: { width: 32, marginRight: 6 },
+  mark: { width: 20, marginRight: 4, marginBottom: 4, alignItems: 'center' },
+  failed: { fontSize: 12, color: colors.danger, textAlign: 'right', marginTop: 4 },
   content: { maxWidth: '78%' },
   sender: { fontSize: 12, color: colors.textMuted, marginBottom: 3, marginLeft: 4 },
   bubble: { borderRadius: 14, paddingHorizontal: 12, paddingTop: 9, paddingBottom: 8, borderWidth: StyleSheet.hairlineWidth },

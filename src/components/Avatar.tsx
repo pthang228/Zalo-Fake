@@ -26,7 +26,7 @@ export const Avatar = memo(function Avatar({
   return (
     <View>
       {uri ? (
-        <Image source={{ uri }} style={[style, styles.img]} contentFit="cover" transition={150} cachePolicy="memory-disk" />
+        <Image source={{ uri }} style={[style, styles.img]} contentFit="cover" cachePolicy="memory-disk" />
       ) : (
         <View style={[style, styles.fallback, { backgroundColor: hashColor(name || '?') }]}>
           <Text style={[styles.initials, { fontSize: size * 0.4 }]}>{initials(name)}</Text>
